@@ -12,7 +12,7 @@ RUN --mount=type=cache,target=/go/pkg/mod/,sharing=locked \
 
 RUN ../scripts/build.sh
 
-FROM alpine:3.24.4
+FROM alpine:3.25.0
 WORKDIR /root/
 
 COPY --from=builder /app/src/main .
