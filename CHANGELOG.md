@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.19.1](https://github.com/UniPro-tech/UniQUE/compare/v1.19.0...v1.19.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/go-sql-driver/mysql to v1.11.0 ([#195](https://github.com/UniPro-tech/UniQUE/issues/195)) ([15c5eab](https://github.com/UniPro-tech/UniQUE/commit/15c5eab12bf8445526fb9b6729f872c8f5bc5b9a))
+* **deps:** update module github.com/golang-jwt/jwt/v5 to v5.4.0 ([#197](https://github.com/UniPro-tech/UniQUE/issues/197)) ([4a3e6cb](https://github.com/UniPro-tech/UniQUE/commit/4a3e6cb6f4f30480fbd9cb99b9843b449cf60c51))
+* **deps:** update module golang.org/x/crypto to v0.60.0 ([#200](https://github.com/UniPro-tech/UniQUE/issues/200)) ([ab8bb8b](https://github.com/UniPro-tech/UniQUE/commit/ab8bb8b2c052060fde26c741655d36fa6b98bb50))
+* **deps:** update module golang.org/x/crypto to v0.61.0 ([#203](https://github.com/UniPro-tech/UniQUE/issues/203)) ([cc59a00](https://github.com/UniPro-tech/UniQUE/commit/cc59a00753c2842095680245ec82e92678558b6c))
+
 ## [1.19.0](https://github.com/UniPro-tech/UniQUE/compare/v1.18.0...v1.19.0) (2026-11-27)
 
 
