@@ -6,6 +6,6 @@
     "test:oidc": "bun run smoke.ts"
   },
   "dependencies": {
-    "hono": "^4.13.9"
+    "hono": "^5.0.0"
   }
 }
