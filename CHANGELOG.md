@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.19.1](https://github.com/UniPro-tech/UniQUE/compare/v1.19.0...v1.19.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* Add LICENSE file ([@yuito-it](https://github.com/yuito-it)) ([98037d3](https://github.com/UniPro-tech/UniQUE/commit/98037d3862573afd44d8aa5be3d0fd2f49e30ba4))
+* **deps:** update module github.com/disgoorg/disgo to v0.21.0 ([#219](https://github.com/UniPro-tech/UniQUE/issues/219)) ([@uniproject-renovate](https://github.com/uniproject-renovate)[bot]) ([79eff84](https://github.com/UniPro-tech/UniQUE/commit/79eff8401acf5deb3d54b6e214d8e3b5301c0fd0))
+* **deps:** update module github.com/go-sql-driver/mysql to v1.11.0 ([#195](https://github.com/UniPro-tech/UniQUE/issues/195)) ([@uniproject-renovate](https://github.com/uniproject-renovate)[bot]) ([15c5eab](https://github.com/UniPro-tech/UniQUE/commit/15c5eab12bf8445526fb9b6729f872c8f5bc5b9a))
+* **deps:** update module github.com/golang-jwt/jwt/v5 to v5.4.0 ([#197](https://github.com/UniPro-tech/UniQUE/issues/197)) ([@uniproject-renovate](https://github.com/uniproject-renovate)[bot]) ([4a3e6cb](https://github.com/UniPro-tech/UniQUE/commit/4a3e6cb6f4f30480fbd9cb99b9843b449cf60c51))
+* **deps:** update module golang.org/x/crypto to v0.60.0 ([#200](https://github.com/UniPro-tech/UniQUE/issues/200)) ([@uniproject-renovate](https://github.com/uniproject-renovate)[bot]) ([ab8bb8b](https://github.com/UniPro-tech/UniQUE/commit/ab8bb8b2c052060fde26c741655d36fa6b98bb50))
+* **deps:** update module golang.org/x/crypto to v0.61.0 ([#203](https://github.com/UniPro-tech/UniQUE/issues/203)) ([@uniproject-renovate](https://github.com/uniproject-renovate)[bot]) ([cc59a00](https://github.com/UniPro-tech/UniQUE/commit/cc59a00753c2842095680245ec82e92678558b6c))
+* **deps:** update module golang.org/x/crypto to v0.62.0 ([#207](https://github.com/UniPro-tech/UniQUE/issues/207)) ([@uniproject-renovate](https://github.com/uniproject-renovate)[bot]) ([9116c33](https://github.com/UniPro-tech/UniQUE/commit/9116c336c8d0607919c19abc3f3a7b411b256f27))
+
 ## [1.19.0](https://github.com/UniPro-tech/UniQUE/compare/v1.18.0...v1.19.0) (2026-11-27)
 
 
