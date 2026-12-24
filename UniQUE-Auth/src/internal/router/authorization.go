@@ -199,6 +199,11 @@ func AuthorizationPost(c *gin.Context) {
 		c.Redirect(302, cfg.FrontendURL+"/signin?error=unauthorized")
 		return
 	}
+	// A signed JWT may outlive a session revoked by logout or password reset.
+	if err := db.Where("id = ? AND user_id = ? AND deleted_at IS NULL AND expires_at > ?", sessionID, userID, time.Now().UTC()).First(&model.Session{}).Error; err != nil {
+		c.Redirect(http.StatusFound, cfg.FrontendURL+"/signin?error=unauthorized")
+		return
+	}
 
 	// scope に紐づく権限要件を計算し、ユーザーがそれらの権限を持つか検証
 	requiredPerm := constants.Permission(0)
@@ -227,6 +232,10 @@ func AuthorizationPost(c *gin.Context) {
 		tx := query.Use(txDB)
 		var consent model.Consent
 		var user model.User
+		var session model.Session
+		if err := txDB.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ? AND deleted_at IS NULL AND expires_at > ?", sessionID, userID, now).First(&session).Error; err != nil {
+			return err
+		}
 
 		// Expired or already-consented requests must not issue a new authorization code.
 		lockedAuthReq, err := tx.AuthorizationRequest.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
@@ -320,7 +329,9 @@ func AuthorizationPost(c *gin.Context) {
 
 		// 認可コードの生成
 		bits128 := make([]byte, 32)
-		rand.Read(bits128)
+		if _, err := rand.Read(bits128); err != nil {
+			return err
+		}
 		authCode := base64.RawURLEncoding.EncodeToString(bits128)
 		codeExpiresAt := now.Add(authorizationCodeLifetime)
 
@@ -368,7 +379,7 @@ func AuthorizationPost(c *gin.Context) {
 	writeAuditLog(c, "CONSENT", "authorization_requests/"+authReq.ID, &userID, &authReq.ApplicationID, &sessionID, map[string]interface{}{
 		"method":     c.Request.Method,
 		"path":       c.Request.URL.Path,
-		"status":     http.StatusMovedPermanently,
+		"status":     http.StatusSeeOther,
 		"ip":         c.ClientIP(),
 		"user_agent": c.Request.UserAgent(),
 		"consent_id": newConsentId,
@@ -377,7 +388,9 @@ func AuthorizationPost(c *gin.Context) {
 	// redirect to /consented which will forward to the client's redirect_uri
 	config := c.MustGet("config").(*config.Config)
 	redirectTo := strings.TrimRight(config.IssuerURL, "/") + "/consented?authorization_id=" + authReq.ID
-	c.Redirect(http.StatusMovedPermanently, redirectTo)
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+	c.Redirect(http.StatusSeeOther, redirectTo)
 }
 
 // splitAndTrim splits a space-separated string into a slice of strings and trims spaces.
@@ -577,7 +590,9 @@ func InternalConsentedPost(c *gin.Context) {
 
 		if authReq.ResponseType != nil && *authReq.ResponseType == "code" {
 			bits128 := make([]byte, 32)
-			rand.Read(bits128)
+			if _, err := rand.Read(bits128); err != nil {
+				return err
+			}
 			authCode := base64.RawURLEncoding.EncodeToString(bits128)
 			authReqUpdate.Code = &authCode
 			codeExpiresAt := now.Add(authorizationCodeLifetime)

@@ -58,6 +58,8 @@ type TokenGetResponse struct {
 // @Failure      400  {object}  map[string]string
 // @Router       /token [post]
 func TokenPost(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
 	req := TokenGetRequest{}
 	if err := c.ShouldBind(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -150,7 +152,7 @@ func handleAuthorizationCodeGrant(c *gin.Context, req *TokenGetRequest, clientID
 			return errors.New("invalid_session")
 		}
 
-		session, err := tx.Session.Where(tx.Session.ID.Eq(*authReq.SessionID)).First()
+		session, err := tx.Session.Clauses(clause.Locking{Strength: "UPDATE"}).Where(tx.Session.ID.Eq(*authReq.SessionID), tx.Session.DeletedAt.IsNull(), tx.Session.ExpiresAt.Gt(now)).First()
 		if err != nil {
 			return err
 		}

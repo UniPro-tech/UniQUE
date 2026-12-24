@@ -81,13 +81,43 @@ const consent = await request(`${auth}/authorization`, {
     session_jwt: firstSession.token,
   }),
 });
+assert.equal(consent.status, 303);
+assert.equal(consent.headers.get("cache-control"), "no-store");
 assert.equal(redirectLocation(consent, auth).pathname, "/consented");
+const firstConsented = redirectLocation(consent, auth);
+const firstCallbackResponse = await request(`${auth}${firstConsented.pathname}${firstConsented.search}`);
+assert.equal(firstCallbackResponse.status, 302);
+assert.equal(firstCallbackResponse.headers.get("cache-control"), "no-store");
+const firstCode = redirectLocation(firstCallbackResponse, auth).searchParams.get("code");
+assert.ok(firstCode);
+const revokedRequest = await authorize();
 
 const endSession = await request(`${auth}/internal/sessions/${firstSession.sessionId}`, {
   method: "DELETE",
   headers: { cookie: `session_jwt=${firstSession.token}` },
 });
 assert.equal(endSession.status, 204);
+const rejectedConsent = await request(`${auth}/authorization`, {
+  method: "POST",
+  body: new URLSearchParams({
+    auth_request_id: revokedRequest.requestId,
+    session_jwt: firstSession.token,
+  }),
+});
+assert.equal(redirectLocation(rejectedConsent, auth).pathname, "/signin");
+const revokedExchange = await request(`${auth}/token`, {
+  method: "POST",
+  body: new URLSearchParams({
+    grant_type: "authorization_code",
+    client_id: clientId,
+    client_secret: clientSecret,
+    redirect_uri: redirectUri,
+    code: firstCode,
+  }),
+});
+assert.equal(revokedExchange.status, 400);
+assert.equal(revokedExchange.headers.get("cache-control"), "no-store");
+assert.equal((await revokedExchange.json()).error, "invalid_grant");
 const afterSignIn = await authorize("openid");
 assert.equal(redirectLocation(await view(afterSignIn.page, firstSession.token), frontend).pathname, "/signin");
 
@@ -110,6 +140,7 @@ const exchange = await request(`${auth}/token`, {
   }),
 });
 assert.equal(exchange.status, 200);
+assert.equal(exchange.headers.get("cache-control"), "no-store");
 assert.ok((await exchange.json()).access_token);
 
 await expectConsentPage((await authorize("openid profile", "consent")).page, secondSession.token);
