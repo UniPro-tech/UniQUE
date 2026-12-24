@@ -34,7 +34,7 @@ jobs:
     name: Resource API and Discord tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: docker build --target builder -t api-tests UniQUE-API && docker run --rm -w /app/src api-tests go test -count=1 ./...
       - run: docker run --rm -v "$PWD/UniQUE-Discord/src:/src:ro" -w /src golang:1.26.5-alpine go test -count=1 ./...
   auth-unit:
@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Run Auth tests in the project toolchain
         run: |
@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Start isolated security environment
         run: docker compose -f compose.security.yaml up --build --detach --wait
@@ -69,10 +69,14 @@ jobs:
         run: sh dev/security/regression.sh
 
       - name: Test backup-code recovery through the frontend gateway
-        run: docker compose -f compose.security.yaml exec -T front bun - < dev/security/recovery-regression.ts
+        run: |
+          docker compose -f compose.security.yaml cp dev/security/recovery-regression.ts front:/tmp/recovery-regression.ts
+          docker compose -f compose.security.yaml exec -T front bun run /tmp/recovery-regression.ts
 
       - name: Test OIDC consent reuse after replacing the session
-        run: docker compose -f compose.security.yaml exec -T front bun - < dev/security/consent-regression.ts
+        run: |
+          docker compose -f compose.security.yaml cp dev/security/consent-regression.ts front:/tmp/consent-regression.ts
+          docker compose -f compose.security.yaml exec -T front bun run /tmp/consent-regression.ts
 
       - name: Run Auth database integration tests (WebAuthn and MFA)
         run: |
