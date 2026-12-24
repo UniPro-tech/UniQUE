@@ -16,6 +16,15 @@ type Config struct {
 	MailServerURL string
 	KeyPaths      KeyPathsConfig
 	KeyPairs      []KeyPairConfig
+	WebAuthn      WebAuthnConfig
+}
+
+// WebAuthnConfig holds the configuration for WebAuthn (passkey) support.
+type WebAuthnConfig struct {
+	RPID          string
+	RPDisplayName string
+	Origin        string
+	Debug         bool
 }
 
 type KeyPathsConfig struct {
@@ -92,6 +101,12 @@ func LoadConfig(databaseValues ...map[string]string) *Config {
 	if err != nil {
 		panic(err)
 	}
+
+	webauthnDebug := false
+	if os.Getenv("CONFIG_WEBAUTHN_DEBUG") == "true" {
+		webauthnDebug = true
+	}
+
 	return &Config{
 		Env:           os.Getenv("ENV"),
 		AppName:       AppNameEnv,
@@ -101,5 +116,11 @@ func LoadConfig(databaseValues ...map[string]string) *Config {
 		Version:       version,
 		KeyPaths:      KeyPathEnv,
 		KeyPairs:      keyPairs,
+		WebAuthn: WebAuthnConfig{
+			RPID:          os.Getenv("CONFIG_WEBAUTHN_RPID"),
+			RPDisplayName: os.Getenv("CONFIG_WEBAUTHN_RP_DISPLAY_NAME"),
+			Origin:        os.Getenv("CONFIG_WEBAUTHN_ORIGIN"),
+			Debug:         webauthnDebug,
+		},
 	}
 }

@@ -31,6 +31,22 @@ export const inputsCustomizations: Components<Theme> = {
         boxShadow: "none",
         borderRadius: (theme.vars || theme).shape.borderRadius,
         textTransform: "none",
+        // Keep disabled contained buttons legible. MUI's default disabled
+        // foreground/background pair has insufficient contrast against this
+        // application's custom contained-button gradients in dark mode.
+        "&.MuiButton-contained.Mui-disabled": {
+          opacity: 1,
+          color: gray[600],
+          backgroundColor: gray[200],
+          backgroundImage: "none",
+          border: `1px solid ${gray[300]}`,
+          boxShadow: "none",
+          ...theme.applyStyles("dark", {
+            color: gray[200],
+            backgroundColor: gray[700],
+            border: `1px solid ${gray[600]}`,
+          }),
+        },
         variants: [
           {
             props: {

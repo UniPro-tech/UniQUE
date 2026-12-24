@@ -35,6 +35,7 @@ var (
 	Setting                    *setting
 	User                       *user
 	UserRole                   *userRole
+	WebAuthnCredential         *webAuthnCredential
 )
 
 func SetDefault(db *gorm.DB, opts ...gen.DOOption) {
@@ -57,6 +58,7 @@ func SetDefault(db *gorm.DB, opts ...gen.DOOption) {
 	Setting = &Q.Setting
 	User = &Q.User
 	UserRole = &Q.UserRole
+	WebAuthnCredential = &Q.WebAuthnCredential
 }
 
 func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
@@ -80,6 +82,7 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		Setting:                    newSetting(db, opts...),
 		User:                       newUser(db, opts...),
 		UserRole:                   newUserRole(db, opts...),
+		WebAuthnCredential:         newWebAuthnCredential(db, opts...),
 	}
 }
 
@@ -104,6 +107,7 @@ type Query struct {
 	Setting                    setting
 	User                       user
 	UserRole                   userRole
+	WebAuthnCredential         webAuthnCredential
 }
 
 func (q *Query) Available() bool { return q.db != nil }
@@ -131,6 +135,7 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		Setting:                    q.Setting.clone(db),
 		User:                       q.User.clone(db),
 		UserRole:                   q.UserRole.clone(db),
+		WebAuthnCredential:         q.WebAuthnCredential.clone(db),
 	}
 }
 
@@ -163,6 +168,7 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		Setting:                    q.Setting.replaceDB(db),
 		User:                       q.User.replaceDB(db),
 		UserRole:                   q.UserRole.replaceDB(db),
+		WebAuthnCredential:         q.WebAuthnCredential.replaceDB(db),
 	}
 }
 
@@ -185,6 +191,7 @@ type queryCtx struct {
 	Setting                    ISettingDo
 	User                       IUserDo
 	UserRole                   IUserRoleDo
+	WebAuthnCredential         IWebAuthnCredentialDo
 }
 
 func (q *Query) WithContext(ctx context.Context) *queryCtx {
@@ -207,6 +214,7 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 		Setting:                    q.Setting.WithContext(ctx),
 		User:                       q.User.WithContext(ctx),
 		UserRole:                   q.UserRole.WithContext(ctx),
+		WebAuthnCredential:         q.WebAuthnCredential.WithContext(ctx),
 	}
 }
 

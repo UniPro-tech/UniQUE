@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"os"
 
 	"github.com/UniPro-tech/UniQUE-API/internal/logging"
@@ -11,6 +12,9 @@ import (
 
 func NewDB() (*gorm.DB, error) {
 	dsn := os.Getenv("DB_DSN")
+	if dsn == "" {
+		return nil, errors.New("DB_DSN is required")
+	}
 	return gorm.Open(mysql.Open(dsn), &gorm.Config{
 		Logger: logging.NewGormLogger(logger.Warn),
 	})

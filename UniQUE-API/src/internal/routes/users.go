@@ -25,6 +25,7 @@ import (
 	"github.com/UniPro-tech/UniQUE-API/internal/utils"
 	discordutil "github.com/UniPro-tech/UniQUE-API/internal/utils/discord"
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/go-sql-driver/mysql"
 	"github.com/oklog/ulid/v2"
 	"gorm.io/gen/field"
@@ -32,9 +33,10 @@ import (
 )
 
 func RegisterUserRoutes(r *gin.Engine) {
+	r.GET("/internal/services/discord/member-profile/:discordID", discordMemberLookup)
 	// 公開ルート
 	g := r.Group("/users")
-	registUserRouteFromGroup(g)
+	registUserRouteFromGroup(g, false)
 
 	// 内部用ルート（作成系）
 	ig := r.Group("/internal/users")
@@ -42,13 +44,16 @@ func RegisterUserRoutes(r *gin.Engine) {
 		ig.POST("", createUser)
 		ig.POST("email_verify/discord_link", linkDiscordByEmailCode)
 		ig.POST("email_verify", emailCodeCheck)
-		registUserRouteFromGroup(ig)
+		registUserRouteFromGroup(ig, true)
 	}
 }
 
-func registUserRouteFromGroup(g *gin.RouterGroup) {
-	// ユーザー一覧の取得は認証不要（基本情報のみ公開）
-	g.GET("", listUsers)
+func registUserRouteFromGroup(g *gin.RouterGroup, includeList bool) {
+	// A complete directory enables bulk account enumeration. It is only
+	// available on the internal route, which must remain network-restricted.
+	if includeList {
+		g.GET("", listUsers)
+	}
 
 	// ユーザー情報の取得は認証不要（基本情報のみ公開、詳細は自分自身のみ）
 	g.GET(":id", getUser)
@@ -2306,6 +2311,20 @@ func changePassword(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "access denied"})
 		return
 	}
+	if isSelf {
+		var passwordLoginDisabled bool
+		if err := db.Table("webauthn_user_settings").
+			Where("user_id = ?", id).
+			Select("passkey_only").
+			Scan(&passwordLoginDisabled).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check password login setting"})
+			return
+		}
+		if passwordLoginDisabled {
+			c.JSON(http.StatusForbidden, gin.H{"error": "password login is disabled"})
+			return
+		}
+	}
 
 	// If requester is self, verify current password
 	if isSelf && !hasPerm {
@@ -2359,7 +2378,11 @@ func changePassword(c *gin.Context) {
 	}
 
 	// パスワードハッシュの更新をトランザクション化（GORMモデルを使用）
+	errApproval := errors.New("reauthentication required")
 	err = q.Transaction(func(tx *query.Query) error {
+		if isSelf {
+			value,_:=c.Cookie("security_approval");hash:=sha256.Sum256([]byte(value));claims,_:=c.Get("claims");rc,ok:=claims.(*jwt.RegisteredClaims);if !ok||rc==nil||!strings.HasPrefix(rc.Subject,"SID_"){return errApproval};r:=tx.User.UnderlyingDB().Exec("DELETE FROM security_approvals WHERE token_hash=? AND session_id=? AND user_id=? AND purpose='password' AND expires_at>UTC_TIMESTAMP(6)",hash[:],strings.TrimPrefix(rc.Subject,"SID_"),id);if r.Error!=nil{return r.Error};if r.RowsAffected!=1{return errApproval}
+		}
 		now := time.Now().UTC()
 		userUpdate := &model.User{
 			PasswordHash: respData.PasswordHash,
@@ -2371,10 +2394,11 @@ func changePassword(c *gin.Context) {
 		).Updates(userUpdate); err != nil {
 			return err
 		}
-		return nil
+		_, err := tx.Session.Where(tx.Session.UserID.Eq(id)).Delete()
+		return err
 	})
 
-	if err != nil {
+	if errors.Is(err,errApproval){c.Status(http.StatusForbidden);return};if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update password"})
 		return
 	}

@@ -17,20 +17,16 @@ export default async function RootLayout({
   const birthdate = user?.profile.birthdate ? user.profile.birthdate : null;
   const mustSetBirthdate = Boolean(!birthdate);
   return (
-    <html lang="ja">
-      <body className={`antialiased`}>
-        <AppRouterCacheProvider options={{ enableCssLayer: true }}>
-          <LayoutWrapperClient>
-            <Drawer user={user?.toJson() || null} userRoles={roles}>
-              {children}
-            </Drawer>
-            <BirthdateGuard
-              mustSetBirthdate={mustSetBirthdate}
-              initialBirthdate={birthdate || ""}
-            />
-          </LayoutWrapperClient>
-        </AppRouterCacheProvider>
-      </body>
-    </html>
+    <AppRouterCacheProvider options={{ enableCssLayer: true }}>
+      <LayoutWrapperClient>
+        <Drawer user={user?.toJson() || null} userRoles={roles}>
+          {children}
+        </Drawer>
+        <BirthdateGuard
+          mustSetBirthdate={mustSetBirthdate}
+          initialBirthdate={birthdate || ""}
+        />
+      </LayoutWrapperClient>
+    </AppRouterCacheProvider>
   );
 }

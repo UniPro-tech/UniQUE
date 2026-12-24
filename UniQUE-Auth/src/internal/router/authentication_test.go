@@ -35,8 +35,15 @@ func TestAuthenticationMFA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.User{}, &model.Session{}, &model.AuditLog{}); err != nil {
-		t.Fatal(err)
+	// CI supplies the production migrations. Do not let AutoMigrate change
+	// column types or indexes in that schema.
+	if !db.Migrator().HasTable(&model.User{}) {
+		if err := db.AutoMigrate(&model.User{}, &model.Session{}, &model.AuditLog{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec("CREATE TABLE webauthn_user_settings (user_id CHAR(26) PRIMARY KEY, passkey_only BOOLEAN NOT NULL DEFAULT FALSE)").Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	if !db.Migrator().HasTable(&model.MfaChallenge{}) {
 		sql, err := os.ReadFile("../../../../UniQUE-DB/migrations/22_mfa_challenges.up.sql")
@@ -76,7 +83,8 @@ func TestAuthenticationMFA(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := secret.Secret()
-		u := model.User{ID: ulid.Make().String(), CustomID: ulid.Make().String(), PasswordHash: hash, Status: "active", IsTotpEnabled: enabled, TotpSecret: &s}
+		id := ulid.Make().String()
+		u := model.User{ID: id, CustomID: id, Email: id + "@example.invalid", ExternalEmail: id + "@example.invalid", PasswordHash: hash, Status: "active", IsTotpEnabled: enabled, TotpSecret: &s}
 		if err := db.Create(&u).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -226,7 +234,7 @@ func TestAuthenticationMFA(t *testing.T) {
 				var result *gorm.DB
 				switch state {
 				case "inactive":
-					result = db.Model(&candidate).Update("status", "inactive")
+					result = db.Model(&candidate).Update("status", "suspended")
 				case "deleted":
 					result = db.Delete(&candidate)
 				case "secret_removed":

@@ -1,12 +1,24 @@
 "use client";
-import { Card, Chip, Divider, Stack, Typography } from "@mui/material";
+import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
+  Card,
+  Chip,
+  Divider,
+  Stack,
+  Typography,
+} from "@mui/material";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import React from "react";
 import type { SessionData } from "@/classes/Session";
 import type { UserData } from "@/classes/types/User";
 import ForgotPassword from "@/components/Dialogs/ForgotPassword";
+import BackupCodesSection from "./BackupCodes";
 import PasswordSection from "./Password";
 import SessionsSection from "./Sessions";
 import TOTPSection from "./TOTP";
+import WebAuthnSection from "./WebAuthn";
 
 export default function SecuritySettingsCardClient({
   user,
@@ -64,14 +76,61 @@ export default function SecuritySettingsCardClient({
 
         <Divider />
 
-        <PasswordSection user={user} handleClickOpen={handleClickOpen} />
-        <TOTPSection user={user} />
-        <SessionsSection
-          currentSessionId={currentSessionId}
-          sessions={sessions}
-        />
+        <SecurityGroup
+          title="ログイン方法"
+          description="ログインに使う認証方法を管理します。"
+          defaultExpanded
+        >
+          <PasswordSection user={user} handleClickOpen={handleClickOpen} />
+          <TOTPSection user={user} />
+          <WebAuthnSection user={user} />
+        </SecurityGroup>
+        <SecurityGroup
+          title="復旧方法"
+          description="パスキーを使えない場合に備え、バックアップコードを安全に保管してください。"
+        >
+          <BackupCodesSection user={user} />
+        </SecurityGroup>
+        <SecurityGroup
+          title="端末とセッション"
+          description="ログイン中の端末を確認し、不要なセッションを終了できます。"
+        >
+          <SessionsSection
+            currentSessionId={currentSessionId}
+            sessions={sessions}
+          />
+        </SecurityGroup>
       </Card>
       <ForgotPassword open={open} handleClose={handleClose} />
     </>
+  );
+}
+
+function SecurityGroup({
+  title,
+  description,
+  children,
+  defaultExpanded = false,
+}: React.PropsWithChildren<{
+  title: string;
+  description: string;
+  defaultExpanded?: boolean;
+}>) {
+  return (
+    <Accordion
+      defaultExpanded={defaultExpanded}
+      disableGutters
+      sx={{ border: 1, borderColor: "divider", borderRadius: "8px !important", overflow: "hidden", "&:before": { display: "none" } }}
+    >
+      <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ px: { xs: 2, sm: 3 }, py: 0.5 }}>
+        <Stack spacing={0.5} sx={{ pr: 2 }}>
+          <Typography component="h4" variant="h6">{title}</Typography>
+          <Typography variant="body2" color="text.secondary">{description}</Typography>
+        </Stack>
+      </AccordionSummary>
+      <AccordionDetails sx={{ px: { xs: 2, sm: 3 }, pb: 3, pt: 1 }}>
+        <Stack spacing={3}>{children}</Stack>
+      </AccordionDetails>
+    </Accordion>
   );
 }
