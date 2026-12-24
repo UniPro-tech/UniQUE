@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { apiGet, createApiClient } from "@/libs/apiClient";
-import { ParseJwt, VerifyJwt } from "@/libs/jwt";
+import { VerifyJwt } from "@/libs/jwt";
 import { toCamelcase } from "@/libs/snakeCamelUtil";
 import type { UserData } from "./types/User";
 import { User } from "./User";
@@ -16,12 +16,6 @@ export interface SessionData {
   createdAt: string | Date;
   updatedAt: string | Date;
   deletedAt: string | Date | null;
-}
-
-interface SessionVerifyResponse {
-  valid: boolean;
-  userId: string;
-  expiresAt: string;
 }
 
 export class Session {
@@ -127,45 +121,17 @@ export class Session {
   }
 
   static async isValidSessionJWT(token: string): Promise<boolean> {
-    const isValid = VerifyJwt(token);
-    if (!isValid) {
-      return false;
-    }
-    const parsedToken = ParseJwt(token);
-    if (!parsedToken || typeof parsedToken !== "object" || !parsedToken.sub) {
-      return false;
-    }
-    const jti =
-      typeof parsedToken.jti === "string"
-        ? parsedToken.jti
-        : String(parsedToken.jti);
-    const apiClient = createApiClient(`${process.env.AUTH_API_URL}`);
-    const queryParams = new URLSearchParams({ jti });
-    const response = await apiClient.get(
-      `/internal/session_verify?${queryParams.toString()}`,
-    );
-    const data = toCamelcase<SessionVerifyResponse>(await response.json());
-    return data.valid;
+    const { valid } = await VerifyJwt(token);
+    return valid;
   }
 
   static async getSessionFromJWT(token: string): Promise<Session | null> {
-    const isValid = VerifyJwt(token);
-    if (!isValid) {
+    const { valid, payload } = await VerifyJwt(token);
+    if (!valid || !payload?.sub?.startsWith("SID_")) {
       return null;
     }
-    const apiClient = createApiClient(`${process.env.AUTH_API_URL}`);
-    const parsedToken = ParseJwt(token);
-    if (!parsedToken || typeof parsedToken !== "object" || !parsedToken.sub) {
-      return null;
-    }
-    const subject = String(parsedToken.sub);
-    if (!subject) {
-      return null;
-    }
-    if (!subject.startsWith("SID_")) {
-      return null;
-    }
-    const sessionId = subject.substring(4);
+    const apiClient = createApiClient(process.env.AUTH_API_URL);
+    const sessionId = payload.sub.slice(4);
     const response = await apiClient.get(`/internal/sessions/${sessionId}`);
     if (!response.ok) {
       return null;

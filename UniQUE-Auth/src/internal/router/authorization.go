@@ -4,6 +4,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,6 +47,8 @@ type AuthorizationResponse struct {
 }
 
 const authorizationCodeLifetime = 5 * time.Minute
+
+var errConsentRequired = errors.New("consent required")
 
 // AuthorizationGet godoc
 // @Summary authorization endpoint
@@ -499,6 +502,18 @@ func InternalConsentedPost(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid session"})
 		return
 	}
+	if _, err := q.Session.Where(
+		q.Session.ID.Eq(sessionID),
+		q.Session.UserID.Eq(userID),
+		q.Session.ExpiresAt.Gt(time.Now().UTC()),
+	).First(); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid session"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check session"})
+		return
+	}
 
 	// scope に紐づく権限要件を計算し、ユーザーがそれらの権限を持つか検証
 	requiredPerm := constants.Permission(0)
@@ -527,11 +542,32 @@ func InternalConsentedPost(c *gin.Context) {
 			tx.AuthorizationRequest.ExpiresAt.Gt(now),
 			tx.AuthorizationRequest.Code.IsNull(),
 			tx.AuthorizationRequest.IsConsented.Is(false),
+			tx.AuthorizationRequest.DeviceFlowDenied.Is(false),
 		).First()
 		if err != nil {
 			return err
 		}
 		authReq = lockedAuthReq
+
+		if slices.Contains(strings.Fields(derefPtr(authReq.Prompt)), "consent") {
+			return errConsentRequired
+		}
+		consent, err := tx.Consent.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
+			tx.Consent.UserID.Eq(userID),
+			tx.Consent.ApplicationID.Eq(authReq.ApplicationID),
+		).First()
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errConsentRequired
+		}
+		if err != nil {
+			return err
+		}
+		savedScopes := strings.Fields(consent.Scope)
+		for _, scope := range strings.Fields(authReq.Scope) {
+			if !slices.Contains(savedScopes, scope) {
+				return errConsentRequired
+			}
+		}
 
 		authReqUpdate := &model.AuthorizationRequest{
 			SessionID:   &sessionID,
@@ -541,12 +577,17 @@ func InternalConsentedPost(c *gin.Context) {
 		if authReq.ResponseType != nil && *authReq.ResponseType == "code" {
 			e := ulid.Monotonic(rand.New(rand.NewSource(now.UnixNano())), 0)
 			code := ulid.MustNew(ulid.Timestamp(now), e).String()
+			codeExpiresAt := now.Add(authorizationCodeLifetime)
 			authReqUpdate.Code = &code
+			authReqUpdate.CodeIssuedAt = &now
+			authReqUpdate.CodeExpiresAt = &codeExpiresAt
 
 			if _, err := tx.AuthorizationRequest.Where(tx.AuthorizationRequest.ID.Eq(authReq.ID)).Select(
 				tx.AuthorizationRequest.SessionID,
 				tx.AuthorizationRequest.IsConsented,
 				tx.AuthorizationRequest.Code,
+				tx.AuthorizationRequest.CodeIssuedAt,
+				tx.AuthorizationRequest.CodeExpiresAt,
 			).Updates(authReqUpdate); err != nil {
 				return err
 			}
@@ -563,6 +604,10 @@ func InternalConsentedPost(c *gin.Context) {
 	})
 
 	if err != nil {
+		if errors.Is(err, errConsentRequired) {
+			c.JSON(http.StatusConflict, gin.H{"error": "consent_required"})
+			return
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid authorization request"})
 			return

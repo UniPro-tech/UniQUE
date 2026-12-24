@@ -71,6 +71,9 @@ jobs:
       - name: Test backup-code recovery through the frontend gateway
         run: docker compose -f compose.security.yaml exec -T front bun - < dev/security/recovery-regression.ts
 
+      - name: Test OIDC consent reuse after replacing the session
+        run: docker compose -f compose.security.yaml exec -T front bun - < dev/security/consent-regression.ts
+
       - name: Run Auth database integration tests (WebAuthn and MFA)
         run: |
           docker build --target builder -t passkey-tests ./UniQUE-Auth
