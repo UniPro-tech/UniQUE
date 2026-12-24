@@ -38,6 +38,9 @@ func GenerateTOTP(c *gin.Context) {
 	}
 
 	userId := c.Param("uid")
+	if !requireApproval(c, userId, "totp-begin") {
+		return
+	}
 
 	dbAny := c.MustGet("db")
 	db, ok := dbAny.(*gorm.DB)
@@ -157,6 +160,9 @@ func VerifyTOTP(c *gin.Context) {
 	q := query.Use(db)
 
 	userID := c.Param("uid")
+	if !requireApproval(c, userID, "totp-verify") {
+		return
+	}
 	var valid bool
 
 	err := q.Transaction(func(tx *query.Query) error {
@@ -225,6 +231,9 @@ func DisableTOTP(c *gin.Context) {
 	}
 
 	userId := c.Param("uid")
+	if !requireApproval(c, userId, "totp-disable") {
+		return
+	}
 
 	dbAny := c.MustGet("db")
 	db, ok := dbAny.(*gorm.DB)

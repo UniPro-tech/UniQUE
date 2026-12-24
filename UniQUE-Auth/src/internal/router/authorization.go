@@ -585,27 +585,52 @@ func InternalConsentedPost(c *gin.Context) {
 func InternalAuthorizationDenied(c *gin.Context) {
 	id := c.Param("id")
 
-	authReq, err := query.AuthorizationRequest.Where(
-		query.AuthorizationRequest.ID.Eq(id),
-		query.AuthorizationRequest.IsConsented.Eq(false),
-		query.AuthorizationRequest.DeviceFlowDenied.Eq(false),
-	).First()
-	if err != nil || authReq == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid authorization request"})
+	dbAny := c.MustGet("db")
+	db, ok := dbAny.(*gorm.DB)
+	if !ok || db == nil {
+		c.AbortWithError(http.StatusInternalServerError, errors.New("Database is not available"))
 		return
 	}
+	q := query.Use(db)
 
-	result, err := query.AuthorizationRequest.Where(
-		query.AuthorizationRequest.ID.Eq(id),
-		query.AuthorizationRequest.IsConsented.Eq(false),
-		query.AuthorizationRequest.DeviceFlowDenied.Eq(false),
-	).Update(query.AuthorizationRequest.DeviceFlowDenied, true)
+	// Read with a row lock and mark as denied atomically within one transaction.
+	// The WHERE clause on IsConsented/DeviceFlowDenied makes the update
+	// idempotent under concurrent requests: exactly one caller can flip the flag.
+	err := q.Transaction(func(tx *query.Query) error {
+		authReq, err := tx.AuthorizationRequest.WithContext(c.Request.Context()).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where(
+				tx.AuthorizationRequest.ID.Eq(id),
+				tx.AuthorizationRequest.IsConsented.Eq(false),
+				tx.AuthorizationRequest.DeviceFlowDenied.Eq(false),
+			).First()
+		if err != nil || authReq == nil {
+			return gorm.ErrRecordNotFound
+		}
+
+		res, err := tx.AuthorizationRequest.Where(
+			tx.AuthorizationRequest.ID.Eq(id),
+			tx.AuthorizationRequest.IsConsented.Eq(false),
+			tx.AuthorizationRequest.DeviceFlowDenied.Eq(false),
+		).Update(query.AuthorizationRequest.DeviceFlowDenied, true)
+		if err != nil {
+			return err
+		}
+		if res.RowsAffected != 1 {
+			return errors.New("state_changed")
+		}
+		return nil
+	})
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid authorization request"})
+			return
+		}
+		if err.Error() == "state_changed" {
+			c.JSON(http.StatusConflict, gin.H{"error": "authorization request state changed"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update authorization request"})
-		return
-	}
-	if result.RowsAffected != 1 {
-		c.JSON(http.StatusConflict, gin.H{"error": "authorization request state changed"})
 		return
 	}
 	c.Status(http.StatusAccepted)
@@ -622,7 +647,15 @@ func InternalAuthorizationDenied(c *gin.Context) {
 func InternalDeviceAuthorizationGet(c *gin.Context) {
 	userCode := c.Param("id")
 
-	authReq, err := query.AuthorizationRequest.Where(query.AuthorizationRequest.UserCode.Eq(userCode)).First()
+	dbAny := c.MustGet("db")
+	db, ok := dbAny.(*gorm.DB)
+	if !ok || db == nil {
+		c.AbortWithError(http.StatusInternalServerError, errors.New("Database is not available"))
+		return
+	}
+	q := query.Use(db)
+
+	authReq, err := q.AuthorizationRequest.Where(q.AuthorizationRequest.UserCode.Eq(userCode)).First()
 	if err != nil || authReq == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid authorization request"})
 		return

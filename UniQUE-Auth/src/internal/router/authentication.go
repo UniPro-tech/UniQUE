@@ -60,8 +60,8 @@ func AuthenticationPost(c *gin.Context) {
 
 	switch req.Type {
 	case "password":
-		strings.TrimSpace(req.Username)
-		strings.TrimSpace(req.Password)
+		req.Username = strings.TrimSpace(req.Username)
+		req.Password = strings.TrimSpace(req.Password)
 		if req.Password == "" || req.Username == "" {
 			c.JSON(401, gin.H{"error": "Invalid credentials", "reason": "invalid_credentials"})
 			return
@@ -74,6 +74,18 @@ func AuthenticationPost(c *gin.Context) {
 		}
 		if user == nil {
 			c.JSON(401, gin.H{"error": "Invalid credentials", "reason": reason})
+			return
+		}
+		var passkeyOnly bool
+		if err := db.Table("webauthn_user_settings").
+			Where("user_id = ?", user.ID).
+			Select("passkey_only").
+			Scan(&passkeyOnly).Error; err != nil {
+			c.AbortWithError(http.StatusInternalServerError, err)
+			return
+		}
+		if passkeyOnly {
+			c.JSON(401, gin.H{"error": "Password login is disabled", "reason": "passkey_only"})
 			return
 		}
 

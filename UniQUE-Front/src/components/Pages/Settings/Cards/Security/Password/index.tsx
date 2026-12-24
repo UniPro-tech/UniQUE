@@ -10,8 +10,10 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { useActionState, useCallback, useEffect, useState } from "react";
 import type { UserData } from "@/classes/types/User";
+import { securityRequest, stepUp } from "@/libs/security";
 import type { FormStatus } from "../../Base";
 import { updateSettings } from "./action";
+
 
 export default function PasswordSection({
   user,
@@ -29,6 +31,22 @@ export default function PasswordSection({
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [newPasswordError, setNewPasswordError] = useState("");
   const [confirmPasswordError, setConfirmPasswordError] = useState("");
+  const [passwordLoginDisabled, setPasswordLoginDisabled] = useState(false);
+
+  useEffect(() => {
+    const loadPasswordLoginSetting = async () => {
+      try {
+        const response = await securityRequest(`webauthn/settings/${user.id}`, "GET");
+        if (response.ok) {
+          const settings = await response.json();
+          setPasswordLoginDisabled(Boolean(settings.passkey_only));
+        }
+      } catch {
+        // The server also enforces this policy; retain the editable default if loading fails.
+      }
+    };
+    void loadPasswordLoginSetting();
+  }, [user.id]);
 
   const validateNewPassword = useCallback((value: string) => {
     if (value.length === 0) {
@@ -60,10 +78,23 @@ export default function PasswordSection({
       enqueueSnackbar(lastResult.message, { variant: lastResult.status });
     }
   }, [lastResult]);
+  if (passwordLoginDisabled) {
+    return (
+      <Stack spacing={1.5}>
+        <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
+          <Typography variant="h6" component="h4">パスワードの変更</Typography>
+          <Divider sx={{ flexGrow: 1 }} />
+        </Stack>
+        <Typography variant="body2" color="text.secondary">
+          パスワードを無効化してログインが有効なため、パスワードの変更は利用できません。先にこの設定を解除してください。
+        </Typography>
+      </Stack>
+    );
+  }
   return (
     <Stack
       component="form"
-      action={action}
+      action={async data => {try {await stepUp("password");action(data)} catch {enqueueSnackbar("本人確認が完了しませんでした。", { variant: "error" })}}}
       spacing={2}
       onSubmit={(e) => {
         // クライアント側検証。不正なら送信を止める。

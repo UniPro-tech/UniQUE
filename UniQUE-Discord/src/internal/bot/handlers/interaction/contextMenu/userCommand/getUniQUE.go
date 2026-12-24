@@ -47,7 +47,7 @@ func GetUniQUE(ctx *internal.BotContext) func(data discord.UserCommandInteractio
 					},
 					{
 						Name:  "表示名",
-						Value: uniqueUserInfo.Profile.DisplayName,
+						Value: uniqueUserInfo.DisplayName,
 					},
 					{
 						Name:  "カスタムID",

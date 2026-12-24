@@ -5,10 +5,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/UniPro-tech/UniQUE-Auth/internal/query"
+	"github.com/UniPro-tech/UniQUE-Auth/internal/model"
 	"github.com/UniPro-tech/UniQUE-Auth/internal/util"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type PasswordResetConfirmRequest struct {
@@ -46,51 +47,42 @@ func PasswordResetConfirmPost(c *gin.Context) {
 		return
 	}
 
-	q := query.Use(db)
-
-	// 検証コードを検索
-	verifyCode, err := q.EmailVerificationCode.Where(
-		q.EmailVerificationCode.Code.Eq(req.Code),
-		q.EmailVerificationCode.RequestType.Eq("password_reset"),
-	).First()
-
-	if err != nil || verifyCode == nil {
+	err := db.Transaction(func(tx *gorm.DB) error {
+		lock := clause.Locking{Strength: "UPDATE"}
+		var code model.EmailVerificationCode
+		if err := tx.Clauses(lock).Where("code = ? AND request_type = 'password_reset' AND expires_at > ?", req.Code, time.Now().UTC()).Take(&code).Error; err != nil {
+			return err
+		}
+		var user model.User
+		if err := tx.Clauses(lock).Select("id").Where("id = ?", code.UserID).Take(&user).Error; err != nil {
+			return err
+		}
+		var disabled int64
+		if err := tx.Table("webauthn_user_settings").Where("user_id = ? AND passkey_only = TRUE", user.ID).Count(&disabled).Error; err != nil {
+			return err
+		}
+		if disabled != 0 {
+			return gorm.ErrRecordNotFound
+		}
+		hash, err := util.HashPassword(req.Password)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&user).Update("password_hash", hash).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", user.ID).Delete(&model.Session{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&code).Error
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired code"})
 		return
 	}
-
-	// コードの有効期限チェック
-	if time.Now().After(verifyCode.ExpiresAt) {
-		// 期限切れコードを削除
-		_, _ = q.EmailVerificationCode.Where(q.EmailVerificationCode.ID.Eq(verifyCode.ID)).Delete()
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "code expired"})
-		return
-	}
-
-	// ユーザーを検索
-	user, err := q.User.Where(q.User.ID.Eq(verifyCode.UserID)).First()
-	if err != nil || user == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
-		return
-	}
-
-	// 新しいパスワードハッシュを生成
-	hashedPassword, err := util.HashPassword(req.Password)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to hash password"})
-		return
-	}
-
-	// パスワードハッシュを更新
-	if _, err := q.User.Where(q.User.ID.Eq(user.ID)).Update(q.User.PasswordHash, hashedPassword); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update password"})
 		return
-	}
-
-	// 使用済みの検証コードを削除
-	if _, err := q.EmailVerificationCode.Where(q.EmailVerificationCode.ID.Eq(verifyCode.ID)).Delete(); err != nil {
-		// 削除失敗時はログするが、ユーザーへはパスワード更新成功と返す
-		// （既にパスワードは更新されているため）
 	}
 
 	c.JSON(http.StatusOK, PasswordResetConfirmResponse{

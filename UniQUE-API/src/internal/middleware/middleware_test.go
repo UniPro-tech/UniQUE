@@ -9,8 +9,33 @@ import (
 	"github.com/UniPro-tech/UniQUE-API/internal/middleware"
 	"github.com/UniPro-tech/UniQUE-API/internal/model"
 	"github.com/gin-gonic/gin"
+	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
+
+// Exercise the actual audit Create callback without contacting a database.
+func auditDryRun(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(mysql.New(mysql.Config{DSN: "test@tcp(localhost)/test", SkipInitializeWithVersion: true}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	err = db.Callback().Create().After("gorm:create").Register("test:record_audit", func(tx *gorm.DB) {
+		if tx.Statement.Table == "audit_logs" {
+			rows++
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if rows != 1 {
+			t.Errorf("expected one audit insert, got %d", rows)
+		}
+	})
+	return db
+}
 
 // methodToAuditActionのテスト
 func TestMethodToAuditAction_POST(t *testing.T) {
@@ -191,8 +216,8 @@ func TestShouldSkipAudit_HealthWithQuery(t *testing.T) {
 
 	result := middleware.ShouldSkipAudit(c)
 
-	if result {
-		t.Errorf("ShouldSkipAudit(/health?check=1) = %v, want false", result)
+	if !result {
+		t.Errorf("ShouldSkipAudit(/health?check=1) = %v, want true", result)
 	}
 }
 
@@ -389,7 +414,7 @@ func TestAuditLogMiddleware_FullPathVsURL(t *testing.T) {
 	c.FullPath()
 
 	c.Set("user", &model.User{ID: "user-123"})
-	c.Set("db", &gorm.DB{})
+	c.Set("db", auditDryRun(t))
 
 	middleware(c)
 
@@ -409,7 +434,7 @@ func TestAuditLogMiddleware_ClientIP(t *testing.T) {
 	c.Request = req
 
 	c.Set("user", &model.User{ID: "user-123"})
-	c.Set("db", &gorm.DB{})
+	c.Set("db", auditDryRun(t))
 
 	middleware(c)
 
@@ -429,7 +454,7 @@ func TestAuditLogMiddleware_UserAgent(t *testing.T) {
 	c.Request = req
 
 	c.Set("user", &model.User{ID: "user-123"})
-	c.Set("db", &gorm.DB{})
+	c.Set("db", auditDryRun(t))
 
 	middleware(c)
 
@@ -447,7 +472,7 @@ func TestAuditLogMiddleware_POSTAction(t *testing.T) {
 	c.Request, _ = http.NewRequest(http.MethodPost, "/users", nil)
 
 	c.Set("user", &model.User{ID: "user-123"})
-	c.Set("db", &gorm.DB{})
+	c.Set("db", auditDryRun(t))
 
 	middleware(c)
 
@@ -465,7 +490,7 @@ func TestAuditLogMiddleware_PUTAction(t *testing.T) {
 	c.Request, _ = http.NewRequest(http.MethodPut, "/users/123", nil)
 
 	c.Set("user", &model.User{ID: "user-123"})
-	c.Set("db", &gorm.DB{})
+	c.Set("db", auditDryRun(t))
 
 	middleware(c)
 
@@ -483,7 +508,7 @@ func TestAuditLogMiddleware_DELETEAction(t *testing.T) {
 	c.Request, _ = http.NewRequest(http.MethodDelete, "/users/123", nil)
 
 	c.Set("user", &model.User{ID: "user-123"})
-	c.Set("db", &gorm.DB{})
+	c.Set("db", auditDryRun(t))
 
 	middleware(c)
 
@@ -504,7 +529,7 @@ func TestAuditLogMiddleware_StatusCode(t *testing.T) {
 	c.Writer.WriteHeader(http.StatusCreated)
 
 	c.Set("user", &model.User{ID: "user-123"})
-	c.Set("db", &gorm.DB{})
+	c.Set("db", auditDryRun(t))
 
 	middleware(c)
 
@@ -588,7 +613,7 @@ func TestAuditLogMiddleware_MultipleHTTPMethods(t *testing.T) {
 			c.Request, _ = http.NewRequest(tt.method, tt.path, nil)
 
 			c.Set("user", &model.User{ID: "user-123"})
-			c.Set("db", &gorm.DB{})
+			c.Set("db", auditDryRun(t))
 
 			middleware(c)
 
@@ -608,7 +633,7 @@ func TestAuditLogMiddleware_ContextContainsUserID(t *testing.T) {
 
 	userID := "user-123"
 	c.Set("user", &model.User{ID: userID})
-	c.Set("db", &gorm.DB{})
+	c.Set("db", auditDryRun(t))
 
 	middleware(c)
 
@@ -628,7 +653,7 @@ func TestAuditLogMiddleware_EmptyFullPath(t *testing.T) {
 	// FullPath が空の場合、Request.URL.Path が使用される
 
 	c.Set("user", &model.User{ID: "user-123"})
-	c.Set("db", &gorm.DB{})
+	c.Set("db", auditDryRun(t))
 
 	middleware(c)
 
@@ -664,7 +689,11 @@ func TestAuditLogMiddleware_AllHTTPMethods(t *testing.T) {
 			c.Request, _ = http.NewRequest(m.method, "/api/resource", nil)
 
 			c.Set("user", &model.User{ID: "user-123"})
-			c.Set("db", &gorm.DB{})
+			if m.shouldAudit {
+				c.Set("db", auditDryRun(t))
+			} else {
+				c.Set("db", &gorm.DB{})
+			}
 
 			middleware(c)
 

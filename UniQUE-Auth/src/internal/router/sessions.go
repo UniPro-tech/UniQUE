@@ -42,6 +42,7 @@ func SessionsGet(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "user_id query parameter is required"})
 		return
 	}
+	if !requireCurrentUser(c, userID) { return }
 
 	dbAny := c.MustGet("db")
 	db, ok := dbAny.(*gorm.DB)
@@ -88,6 +89,9 @@ func SessionsGet(c *gin.Context) {
 // @Router /internal/sessions/:sid [delete]
 func SessionsDelete(c *gin.Context) {
 	sid := c.Param("sid")
+	current, ok := currentSecuritySession(c)
+	if !ok { return }
+	if sid != current.ID && !requireApproval(c,current.UserID,"end-session:"+sid){return}
 
 	dbAny := c.MustGet("db")
 	db, ok := dbAny.(*gorm.DB)
@@ -101,7 +105,7 @@ func SessionsDelete(c *gin.Context) {
 
 	// レコードの取得と削除をトランザクション化
 	err := q.Transaction(func(tx *query.Query) error {
-		session, err := tx.Session.Where(tx.Session.ID.Eq(sid)).First()
+		session, err := tx.Session.Where(tx.Session.ID.Eq(sid), tx.Session.UserID.Eq(current.UserID)).First()
 		if err != nil {
 			return err
 		}

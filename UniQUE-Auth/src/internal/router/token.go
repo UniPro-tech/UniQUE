@@ -301,10 +301,15 @@ func handleDeviceCodeGrant(c *gin.Context, req *TokenGetRequest, clientID string
 	var accessToken, idToken, refreshToken string
 
 	err := q.Transaction(func(tx *query.Query) error {
-		deviceAuthReq, err := tx.AuthorizationRequest.Where(
-			tx.AuthorizationRequest.DeviceCode.Eq(req.DeviceCode),
-			tx.AuthorizationRequest.ApplicationID.Eq(clientID),
-		).First()
+		// Row lock serializes concurrent token requests for the same device code.
+		// Without this, two pollers could both read the consented record before
+		// either deletes it, causing duplicate access tokens to be issued.
+		deviceAuthReq, err := tx.AuthorizationRequest.WithContext(c.Request.Context()).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where(
+				tx.AuthorizationRequest.DeviceCode.Eq(req.DeviceCode),
+				tx.AuthorizationRequest.ApplicationID.Eq(clientID),
+			).First()
 		if err != nil {
 			return err
 		}
