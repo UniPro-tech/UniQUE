@@ -11,6 +11,7 @@ import (
 	"github.com/UniPro-tech/UniQUE-Auth/internal/query"
 	"github.com/UniPro-tech/UniQUE-Auth/internal/util"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"github.com/oklog/ulid/v2"
 	"gorm.io/gorm"
 )
@@ -44,8 +45,12 @@ type DeviceAuthorizationResponse struct {
 // @Success 200 {object} DeviceAuthorizationResponse "Device authorization response"
 // @Router /device_authorization [POST]
 func DeviceAuthorizationGet(c *gin.Context) {
+	if c.ContentType() != binding.MIMEPOSTForm {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": "unsupported_media_type"})
+		return
+	}
 	var req DeviceAuthorizationRequest
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.ShouldBindWith(&req, binding.FormPost); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
