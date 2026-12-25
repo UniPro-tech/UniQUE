@@ -28,7 +28,7 @@ jobs:
       - name: Install dependencies
         run: cd UniQUE-Front && bun install && cd ../
       - name: Run reviewdog with biome
-        uses: mongolyy/reviewdog-action-biome@ab2fed5c54d20c21319c5384cd8ea3b50e8d59d4 # v2
+        uses: mongolyy/reviewdog-action-biome@301ea60401f6d7ae0a28445ad4c9a43a4dcbd809 # v2
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           reporter: github-pr-review
