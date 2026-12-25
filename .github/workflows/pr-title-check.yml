@@ -1,0 +1,16 @@
+name: check-pr-title
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - uses: aslafy-z/conventional-pr-title-action@2ce59b07f86bd51b521dd088f0acfb0d7fdac55e
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
