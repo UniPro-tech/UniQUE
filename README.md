@@ -1,5 +1,10 @@
 # UniQUE - Open ID Connect ID Provider
 
+[![GitHub release](https://img.shields.io/github/release/UniPro-tech/UniQUE.svg)](https://GitHub.com/UniPro-tech/UniQUE/releases/)
+[![CodeQL](https://github.com/unipro-tech/unique/actions/workflows/github-code-scanning/codeql/badge.svg)]([https://github.com/ossf/scorecard-action/actions/workflows/codeql-analysis.yml](https://github.com/unipro-tech/unique/actions/workflows/github-code-scanning/codeql))
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/unipro-tech/unique/badge)](https://scorecard.dev/viewer/?uri=github.com/unipro-tech/unique)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+
 このプロジェクトは、[デジタル創作サークルUniProject](https://uniproject.jp)のためのOIDC認証基盤です。
 Discord連携機能やアナウンス機能などを持ち合わせており、サークルの円滑な運営のために用いられています。
 
