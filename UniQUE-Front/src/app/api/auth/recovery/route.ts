@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   }
   try {
     const upstream = await fetch(`${process.env.AUTH_API_URL}/internal/backup-codes/authenticate`, {
-      method: "POST", headers: { "content-type": "application/json" },
+      method: "POST", headers: { "content-type": "application/json", "user-agent": request.headers.get("user-agent") ?? "" },
       body: JSON.stringify({ username: input.username, code: input.code.trim() }),
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
     });

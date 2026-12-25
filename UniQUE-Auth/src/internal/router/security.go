@@ -59,10 +59,21 @@ func requireApproval(c *gin.Context, userID, purpose string) bool {
 
 // The method is selected from server-side enrollment. Legacy unverified keys
 // do not count. A disabled password can never authorize a grant.
-func stepMethod(db *gorm.DB, uid string) (string, *model.User, error) {
+func stepMethod(db *gorm.DB, uid, sid string) (string, *model.User, error) {
 	var u model.User
 	if err := db.Where("id=? AND status='active'", uid).First(&u).Error; err != nil {
 		return "", nil, err
+	}
+	// A session created by a consumed backup code can restore a lost passkey,
+	// even though the old credential record naturally still exists.
+	if sid != "" {
+		var recovery int64
+		if err := db.Table("backup_recovery_sessions").Where("session_id=? AND user_id=? AND expires_at>UTC_TIMESTAMP(6)", sid, uid).Count(&recovery).Error; err != nil {
+			return "", nil, err
+		}
+		if recovery > 0 {
+			return "recovery", &u, nil
+		}
 	}
 	var count int64
 	if err := db.Table("webauthn_credentials").Where("user_id=? AND deleted_at IS NULL AND credential_data IS NOT NULL", uid).Count(&count).Error; err != nil {
@@ -105,7 +116,7 @@ func StepBegin(c *gin.Context) {
 		return
 	}
 	db := c.MustGet("db").(*gorm.DB)
-	method, _, err := stepMethod(db, s.UserID)
+	method, _, err := stepMethod(db, s.UserID, s.ID)
 	if err != nil {
 		c.Status(403)
 		return
@@ -138,7 +149,7 @@ func StepFinish(c *gin.Context) {
 		return
 	}
 	db := c.MustGet("db").(*gorm.DB)
-	method, _, err := stepMethod(db, s.UserID)
+	method, _, err := stepMethod(db, s.UserID, s.ID)
 	if err != nil {
 		c.Status(403)
 		return
@@ -157,6 +168,26 @@ func StepFinish(c *gin.Context) {
 			token, e = grant(tx, s, purpose)
 			return e
 		})
+	} else if method == "recovery" {
+		if purpose != "register" && purpose != "password-enable" {
+			c.Status(403)
+			return
+		}
+		err = db.Transaction(func(tx *gorm.DB) error {
+			var found int64
+			if e := tx.Table("backup_recovery_sessions").Clauses(clause.Locking{Strength: "UPDATE"}).Where("session_id=? AND user_id=? AND expires_at>UTC_TIMESTAMP(6)", s.ID, s.UserID).Count(&found).Error; e != nil {
+				return e
+			}
+			if found != 1 {
+				return passkeys.ErrRejected
+			}
+			if e := tx.Exec("DELETE FROM backup_recovery_sessions WHERE session_id=?", s.ID).Error; e != nil {
+				return e
+			}
+			var e error
+			token, e = grant(tx, s, purpose)
+			return e
+		})
 	} else {
 		var req struct {
 			Secret string `json:"secret" binding:"required,max=256"`
@@ -170,7 +201,7 @@ func StepFinish(c *gin.Context) {
 			if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id=?", s.UserID).Take(&locked).Error; e != nil {
 				return e
 			}
-			current, u, e := stepMethod(tx, s.UserID)
+			current, u, e := stepMethod(tx, s.UserID, s.ID)
 			if e != nil {
 				return e
 			}

@@ -90,8 +90,9 @@ func (s *Service) save(user any, kind, binding string, options any, data *wa.Ses
 	if err != nil {
 		return BeginResult{}, err
 	}
-	now := time.Now().UTC()
-	err = s.db.Exec(`INSERT INTO webauthn_ceremonies(id,user_id,ceremony_type,binding_hash,session_data,expires_at,created_at) VALUES(?,?,?,UNHEX(?),?,?,?)`, id, user, kind, hex.EncodeToString(h[:]), string(raw), now.Add(2*time.Minute), now).Error
+	// The ceremony is claimed against UTC_TIMESTAMP(6).  Do not let the MySQL
+	// connection's DSN location change the meaning of a DATETIME deadline.
+	err = s.db.Exec(`INSERT INTO webauthn_ceremonies(id,user_id,ceremony_type,binding_hash,session_data,expires_at,created_at) VALUES(?,?,?,UNHEX(?),?,UTC_TIMESTAMP(6)+INTERVAL 2 MINUTE,UTC_TIMESTAMP(6))`, id, user, kind, hex.EncodeToString(h[:]), string(raw)).Error
 	return BeginResult{id, options}, err
 }
 

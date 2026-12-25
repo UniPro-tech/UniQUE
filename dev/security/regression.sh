@@ -9,8 +9,9 @@ COMPOSE_FILE=${COMPOSE_FILE:-compose.security.yaml}
 wait_for() {
   for _ in $(seq 1 60); do
     if docker compose -f "$COMPOSE_FILE" exec -T front bun -e '
-      const r = await fetch("http://auth:8080/health");
-      process.exit(r.ok ? 0 : 1);
+      const r = await fetch("http://gateway:13000/users");
+      // The protected directory deliberately returns 401 when the API is ready.
+      process.exit(r.status === 401 ? 0 : 1);
     ' >/dev/null 2>&1; then
       return 0
     fi

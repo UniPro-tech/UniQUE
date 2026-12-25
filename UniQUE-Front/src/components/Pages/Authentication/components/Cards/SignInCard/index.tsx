@@ -19,6 +19,16 @@ import { Card } from "../Base";
 
 const passkeyLoginAvailable = true;
 
+function safeRedirect(target: string | undefined): string {
+  if (!target) return "/dashboard";
+  try {
+    const url = new URL(target, window.location.origin);
+    return url.origin === window.location.origin && /^https?:$/.test(url.protocol)
+      ? `${url.pathname}${url.search}${url.hash}`
+      : "/dashboard";
+  } catch { return "/dashboard"; }
+}
+
 export default function SignUpCard() {
   const initialState = useInitialFormState();
   const redirectTo = useRedirectTo();
@@ -47,7 +57,7 @@ export default function SignUpCard() {
     setInProgress(true);
     try {
       await passkeyLogin();
-      window.location.assign(redirectTo || "/dashboard");
+      window.location.assign(safeRedirect(redirectTo));
     } catch {
       setPasswordError(true);
       setPasswordErrorMessage("カスタムIDまたは認証情報が正しくありません。");
@@ -66,7 +76,7 @@ export default function SignUpCard() {
         body: JSON.stringify({ username, code: backupCode }),
       });
       if (!response.ok) throw new Error("invalid_credentials");
-      window.location.assign(redirectTo || "/dashboard");
+      window.location.assign(safeRedirect(redirectTo));
     } catch {
       setPasswordError(true);
       setPasswordErrorMessage("カスタムIDまたは認証情報が正しくありません。");

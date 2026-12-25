@@ -551,6 +551,17 @@ func InternalConsentedPost(c *gin.Context) {
 	// DBの更新処理をすべて1つのトランザクションにまとめる
 	err = q.Transaction(func(tx *query.Query) error {
 		now := time.Now().UTC()
+		// Match AuthorizationPost's lock order: session before authorization
+		// request.  This avoids a cycle when a manual consent and a saved-consent
+		// reuse race for the same account.
+		if _, err := tx.Session.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
+			tx.Session.ID.Eq(sessionID),
+			tx.Session.UserID.Eq(userID),
+			tx.Session.DeletedAt.IsNull(),
+			tx.Session.ExpiresAt.Gt(now),
+		).First(); err != nil {
+			return err
+		}
 		lockedAuthReq, err := tx.AuthorizationRequest.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
 			tx.AuthorizationRequest.ID.Eq(authReq.ID),
 			tx.AuthorizationRequest.ExpiresAt.Gt(now),

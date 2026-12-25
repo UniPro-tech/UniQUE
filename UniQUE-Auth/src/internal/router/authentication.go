@@ -61,7 +61,6 @@ func AuthenticationPost(c *gin.Context) {
 	switch req.Type {
 	case "password":
 		req.Username = strings.TrimSpace(req.Username)
-		req.Password = strings.TrimSpace(req.Password)
 		if req.Password == "" || req.Username == "" {
 			c.JSON(401, gin.H{"error": "Invalid credentials", "reason": "invalid_credentials"})
 			return

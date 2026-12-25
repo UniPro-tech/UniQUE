@@ -1,8 +1,8 @@
 CREATE TABLE webauthn_credentials (
     id CHAR(26) NOT NULL PRIMARY KEY,
     user_id CHAR(26) NOT NULL,
-    credential_id VARBINARY(255) NOT NULL,
-    public_key VARBINARY(1024) NOT NULL,
+    credential_id VARBINARY(1023) NOT NULL,
+    public_key BLOB NOT NULL,
     sign_count BIGINT NOT NULL DEFAULT 0,
     created_at DATETIME(6) NOT NULL,
     updated_at DATETIME(6) NOT NULL,

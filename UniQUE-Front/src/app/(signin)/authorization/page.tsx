@@ -72,6 +72,7 @@ export default async function Page({
     }
     redirect(signInUrl, RedirectType.replace);
   }
+  const sessionJson = session.toJson();
 
   const cookieStore = await cookies();
   const COOKIE_NAME = "session_jwt";
@@ -86,31 +87,54 @@ export default async function Page({
     process.env.AUTH_API_URL || process.env.NEXT_PUBLIC_AUTH_API_URL;
   const publicAuthApiUrl = process.env.NEXT_PUBLIC_AUTH_API_URL || authApiUrl;
   const authClient = createApiClient(authApiUrl);
-  const reuse = await authClient.post(
-    `/internal/auth-requests/${encodeURIComponent(auth_request_id)}/consented`,
+  // Auth is authoritative for reuse.  Keep this conservative pre-check while
+  // old and new Auth replicas can coexist during a rolling deployment: older
+  // Auth accepted this endpoint without checking the saved scopes.
+  const consentResponse = await authClient.get(
+    `/internal/consents?${new URLSearchParams({ user_id: sessionJson.userId, application_id: authReqData.client_id })}`,
   );
-  if (reuse.ok) {
-    const query = new URLSearchParams({ authorization_id: auth_request_id });
-    redirect(`${publicAuthApiUrl}/consented?${query}`, RedirectType.replace);
+  const requestedScopes = new Set(
+    authReqData.scope.split(/\s+/).filter(Boolean),
+  );
+  let hasSavedConsent = false;
+  if (consentResponse.ok) {
+    const data = await consentResponse.json();
+    const consents: { application_id?: string; scope?: string }[] =
+      Array.isArray(data) ? data : (data.data ?? []);
+    hasSavedConsent = consents.some(
+      (consent) =>
+        consent.application_id === authReqData.client_id &&
+        [...requestedScopes].every((scope) =>
+          new Set(consent.scope?.split(/\s+/).filter(Boolean)).has(scope),
+        ),
+    );
   }
-  if (reuse.status === 401) {
-    if (authReqData.prompt === "none") {
-      redirectAuthorizationError(authReqData, "login_required");
+  const mayReuse = hasSavedConsent && authReqData.prompt !== "consent";
+  if (mayReuse) {
+    const reuse = await authClient.post(
+      `/internal/auth-requests/${encodeURIComponent(auth_request_id)}/consented`,
+    );
+    if (reuse.ok) {
+      const query = new URLSearchParams({ authorization_id: auth_request_id });
+      redirect(`${publicAuthApiUrl}/consented?${query}`, RedirectType.replace);
     }
-    redirect(signInUrl, RedirectType.replace);
+    if (reuse.status === 401) {
+      if (authReqData.prompt === "none")
+        redirectAuthorizationError(authReqData, "login_required");
+      redirect(signInUrl, RedirectType.replace);
+    }
+    if (reuse.status === 403) {
+      if (authReqData.prompt === "none")
+        redirectAuthorizationError(authReqData, "access_denied");
+      redirect("/authorization?error=forbidden_scope", RedirectType.replace);
+    }
+    if (reuse.status === 400)
+      redirect("/authorization?error=invalid_request", RedirectType.replace);
+    if (reuse.status !== 409)
+      redirectAuthorizationError(authReqData, "server_error");
   }
-  if (reuse.status === 403) {
-    redirect("/authorization?error=forbidden_scope", RedirectType.replace);
-  }
-  if (reuse.status === 400) {
-    redirect("/authorization?error=invalid_request", RedirectType.replace);
-  }
-  if (reuse.status !== 409) {
-    redirectAuthorizationError(authReqData, "server_error");
-  }
-  if (authReqData.prompt === "none") {
+  if (authReqData.prompt === "none")
     redirectAuthorizationError(authReqData, "consent_required");
-  }
 
   const app = await Application.getById(authReqData.client_id);
   if (!app) {

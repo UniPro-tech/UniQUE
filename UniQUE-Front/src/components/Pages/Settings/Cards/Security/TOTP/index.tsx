@@ -100,6 +100,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
         setOpenDisableDialog(false);
         setDisablePassword("");
         setLocalEnabled(false);
+		window.dispatchEvent(new Event("totp-updated"));
       });
     }
   }, [disableResult]);

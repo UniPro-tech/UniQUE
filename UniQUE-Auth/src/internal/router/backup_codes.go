@@ -117,13 +117,28 @@ func BackupCodesAuthenticate(c *gin.Context) {
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		// Serialize attempts for the same canonical account across all Auth replicas.
 		var user model.User
-		err := tx.Clauses(clause.Locking{Strength:"UPDATE"}).Select("id").Where("custom_id=? AND status='active'",strings.TrimSpace(req.Username)).Take(&user).Error
-		if errors.Is(err,gorm.ErrRecordNotFound){return nil};if err!=nil{return err}
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("custom_id=? AND status='active'", strings.TrimSpace(req.Username)).Take(&user).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		now := time.Now().UTC()
-		var attempts struct { Failures int; WindowStart time.Time }
-		if err:=tx.Table("recovery_attempts").Where("user_id=?",user.ID).Scan(&attempts).Error; err!=nil{return err}
-		if !attempts.WindowStart.Add(10*time.Minute).After(now){attempts.Failures=0;attempts.WindowStart=now}
-		if attempts.Failures>=8{return nil}
+		var attempts struct {
+			Failures    int
+			WindowStart time.Time
+		}
+		if err := tx.Table("recovery_attempts").Where("user_id=?", user.ID).Scan(&attempts).Error; err != nil {
+			return err
+		}
+		if !attempts.WindowStart.Add(10 * time.Minute).After(now) {
+			attempts.Failures = 0
+			attempts.WindowStart = now
+		}
+		if attempts.Failures >= 8 {
+			return nil
+		}
 		result := tx.Exec(
 			"UPDATE backup_codes SET used_at = ?, updated_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL",
 			now, now, user.ID, hashBackupCode(normalizeBackupCode(req.Code)),
@@ -132,7 +147,7 @@ func BackupCodesAuthenticate(c *gin.Context) {
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
-			return tx.Exec(`INSERT INTO recovery_attempts(user_id, failures, window_start) VALUES(?,?,?) ON DUPLICATE KEY UPDATE failures=VALUES(failures), window_start=VALUES(window_start)`,user.ID,attempts.Failures+1,attempts.WindowStart).Error
+			return tx.Exec(`INSERT INTO recovery_attempts(user_id, failures, window_start) VALUES(?,?,?) ON DUPLICATE KEY UPDATE failures=VALUES(failures), window_start=VALUES(window_start)`, user.ID, attempts.Failures+1, attempts.WindowStart).Error
 		}
 		session := &model.Session{
 			ID:          ulid.Make().String(),
@@ -144,17 +159,28 @@ func BackupCodesAuthenticate(c *gin.Context) {
 			CreatedAt:   now,
 			UpdatedAt:   now,
 		}
-		if err:=tx.Create(session).Error;err!=nil{return err}
-		if err:=tx.Exec("DELETE FROM recovery_attempts WHERE user_id=?",user.ID).Error;err!=nil{return err}
-		sessionJWT,err=util.GenerateSessionJWT(session.ID,user.ID,session.ExpiresAt,*cfg)
+		if err := tx.Create(session).Error; err != nil {
+			return err
+		}
+		// A backup code is a recovery factor.  It may authorize only replacement
+		// authentication methods for a short period, never arbitrary step-up
+		// actions.  Keeping this server-side prevents a normal stolen session
+		// from claiming recovery privileges.
+		if err := tx.Exec("INSERT INTO backup_recovery_sessions(session_id,user_id,expires_at) VALUES(?,?,UTC_TIMESTAMP(6)+INTERVAL 15 MINUTE)", session.ID, user.ID).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec("DELETE FROM recovery_attempts WHERE user_id=?", user.ID).Error; err != nil {
+			return err
+		}
+		sessionJWT, err = util.GenerateSessionJWT(session.ID, user.ID, session.ExpiresAt, *cfg)
 		return err
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "recovery unavailable"})
 		return
 	}
-	if sessionJWT=="" {
+	if sessionJWT == "" {
 		slog.Warn("backup code authentication rejected")
-		c.JSON(http.StatusUnauthorized,gin.H{"error":"invalid credentials"})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
 		return
 	}
 	c.JSON(http.StatusOK, backupCodesAuthenticateResponse{SessionJWT: sessionJWT})

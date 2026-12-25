@@ -46,6 +46,8 @@ export default function PasswordSection({
       }
     };
     void loadPasswordLoginSetting();
+    window.addEventListener("password-policy-updated", loadPasswordLoginSetting);
+    return () => window.removeEventListener("password-policy-updated", loadPasswordLoginSetting);
   }, [user.id]);
 
   const validateNewPassword = useCallback((value: string) => {

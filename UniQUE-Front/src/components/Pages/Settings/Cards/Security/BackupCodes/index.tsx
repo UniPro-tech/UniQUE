@@ -11,7 +11,7 @@ import {
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { UserData } from "@/classes/types/User";
 import { securityRequest, stepUp } from "@/libs/security";
 
@@ -19,17 +19,21 @@ export default function BackupCodesSection({ user }: { user: UserData }) {
   const [remaining, setRemaining] = useState<number | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [regenerating, setRegenerating] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const statusEpoch = useRef(0);
 
   const loadStatus = useCallback(async () => {
+	const epoch = ++statusEpoch.current;
     try {
       const response = await securityRequest(`backup-codes/${user.id}`, "GET");
-      if (response.ok) {
+      if (response.ok && epoch === statusEpoch.current) {
         const data = await response.json();
         setRemaining(data.remaining_count);
       }
     } catch {
       enqueueSnackbar("バックアップコードの状態を取得できませんでした。", { variant: "error" });
     }
+	finally { if (epoch === statusEpoch.current) setLoaded(true); }
   }, [user.id]);
 
   useEffect(() => {
@@ -37,6 +41,7 @@ export default function BackupCodesSection({ user }: { user: UserData }) {
   }, [loadStatus]);
 
   const regenerate = async () => {
+	statusEpoch.current++;
     setRegenerating(true);
     try {
       await stepUp("backup");
@@ -70,7 +75,7 @@ export default function BackupCodesSection({ user }: { user: UserData }) {
         <Typography variant="body2">
           未使用コード: {remaining === null ? "確認中" : `${remaining} 件`}
         </Typography>
-        <Button variant="outlined" onClick={() => void regenerate()} disabled={regenerating}>
+        <Button variant="outlined" onClick={() => void regenerate()} disabled={regenerating || !loaded}>
           {remaining ? "バックアップコードを再発行" : "バックアップコードを発行"}
         </Button>
       </Stack>

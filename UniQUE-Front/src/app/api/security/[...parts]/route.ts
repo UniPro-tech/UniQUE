@@ -20,6 +20,7 @@ async function handle(req: NextRequest, ctx: { params: Promise<{parts: string[]}
   if (!login && !sid) return new Response(null, {status:401});
   const opts = {httpOnly:true,secure:new URL(origin).protocol === "https:",sameSite:"strict" as const,path:"/"};
   const headers = new Headers({"content-type":"application/json"});
+	const userAgent=req.headers.get("user-agent");if(userAgent) headers.set("user-agent",userAgent);
   const cookies = ["session_jwt","security_approval"].flatMap(name => {
     const v = req.cookies.get(name)?.value;
     return v && /^[A-Za-z0-9_.-]+$/.test(v) ? [`${name}=${v}`] : [];

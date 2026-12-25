@@ -111,7 +111,7 @@ export default function SessionsSection({
           セッション管理
         </Typography>
         <Chip
-          label={`アクティブ ${latestResult.sessions.filter((s) => s.deletedAt === null).length} 件`}
+          label={`アクティブ ${latestResult.sessions.filter((s) => s.deletedAt === null && new Date(s.expiresAt).getTime() > Date.now()).length} 件`}
           size="small"
           color="primary"
           variant="outlined"

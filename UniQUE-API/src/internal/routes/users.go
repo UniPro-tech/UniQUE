@@ -25,8 +25,8 @@ import (
 	"github.com/UniPro-tech/UniQUE-API/internal/utils"
 	discordutil "github.com/UniPro-tech/UniQUE-API/internal/utils/discord"
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/go-sql-driver/mysql"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/oklog/ulid/v2"
 	"gorm.io/gen/field"
 	"gorm.io/gorm"
@@ -53,6 +53,10 @@ func registUserRouteFromGroup(g *gin.RouterGroup, includeList bool) {
 	// available on the internal route, which must remain network-restricted.
 	if includeList {
 		g.GET("", listUsers)
+	} else {
+		// Keep the established, permission-protected management endpoint while
+		// refusing anonymous directory enumeration.
+		g.GET("", middleware.RequirePermission(constants.USER_READ), listUsers)
 	}
 
 	// ユーザー情報の取得は認証不要（基本情報のみ公開、詳細は自分自身のみ）
@@ -2381,7 +2385,20 @@ func changePassword(c *gin.Context) {
 	errApproval := errors.New("reauthentication required")
 	err = q.Transaction(func(tx *query.Query) error {
 		if isSelf {
-			value,_:=c.Cookie("security_approval");hash:=sha256.Sum256([]byte(value));claims,_:=c.Get("claims");rc,ok:=claims.(*jwt.RegisteredClaims);if !ok||rc==nil||!strings.HasPrefix(rc.Subject,"SID_"){return errApproval};r:=tx.User.UnderlyingDB().Exec("DELETE FROM security_approvals WHERE token_hash=? AND session_id=? AND user_id=? AND purpose='password' AND expires_at>UTC_TIMESTAMP(6)",hash[:],strings.TrimPrefix(rc.Subject,"SID_"),id);if r.Error!=nil{return r.Error};if r.RowsAffected!=1{return errApproval}
+			value, _ := c.Cookie("security_approval")
+			hash := sha256.Sum256([]byte(value))
+			claims, _ := c.Get("claims")
+			rc, ok := claims.(*jwt.RegisteredClaims)
+			if !ok || rc == nil || !strings.HasPrefix(rc.Subject, "SID_") {
+				return errApproval
+			}
+			r := tx.User.UnderlyingDB().Exec("DELETE FROM security_approvals WHERE token_hash=? AND session_id=? AND user_id=? AND purpose='password' AND expires_at>UTC_TIMESTAMP(6)", hash[:], strings.TrimPrefix(rc.Subject, "SID_"), id)
+			if r.Error != nil {
+				return r.Error
+			}
+			if r.RowsAffected != 1 {
+				return errApproval
+			}
 		}
 		now := time.Now().UTC()
 		userUpdate := &model.User{
@@ -2394,11 +2411,27 @@ func changePassword(c *gin.Context) {
 		).Updates(userUpdate); err != nil {
 			return err
 		}
+		// Password changes revoke every privilege derived from existing sessions,
+		// including in-progress authorization and step-up operations.  Sessions are
+		// soft-deleted below, so rely on explicit deletes rather than FK cascades.
+		for _, statement := range []string{
+			"DELETE ar FROM authorization_requests ar JOIN sessions s ON ar.session_id=s.id WHERE s.user_id=?",
+			"DELETE sa FROM security_approvals sa JOIN sessions s ON sa.session_id=s.id WHERE s.user_id=?",
+			"DELETE br FROM backup_recovery_sessions br JOIN sessions s ON br.session_id=s.id WHERE s.user_id=?",
+		} {
+			if err := tx.User.UnderlyingDB().Exec(statement, id).Error; err != nil {
+				return err
+			}
+		}
 		_, err := tx.Session.Where(tx.Session.UserID.Eq(id)).Delete()
 		return err
 	})
 
-	if errors.Is(err,errApproval){c.Status(http.StatusForbidden);return};if err != nil {
+	if errors.Is(err, errApproval) {
+		c.Status(http.StatusForbidden)
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update password"})
 		return
 	}
