@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.2](https://github.com/UniPro-tech/UniQUE/compare/v1.19.1...v1.19.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **README:** url miss ([@yuito-it](https://github.com/yuito-it)) ([3a68ea2](https://github.com/UniPro-tech/UniQUE/commit/3a68ea276de4db8f7bc8eebca230e52f12a27045))
+
 ## [1.19.1](https://github.com/UniPro-tech/UniQUE/compare/v1.19.0...v1.19.1) (2026-12-24)
 
 
