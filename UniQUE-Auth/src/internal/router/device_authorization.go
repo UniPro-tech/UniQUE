@@ -2,6 +2,7 @@ package router
 
 import (
 	"crypto/rand"
+	"errors"
 	"net/http"
 	"time"
 
@@ -10,7 +11,9 @@ import (
 	"github.com/UniPro-tech/UniQUE-Auth/internal/query"
 	"github.com/UniPro-tech/UniQUE-Auth/internal/util"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"github.com/oklog/ulid/v2"
+	"gorm.io/gorm"
 )
 
 // These implement the OAuth 2.0 Device Authorization Grant (RFC 8628) flow.
@@ -42,14 +45,26 @@ type DeviceAuthorizationResponse struct {
 // @Success 200 {object} DeviceAuthorizationResponse "Device authorization response"
 // @Router /device_authorization [POST]
 func DeviceAuthorizationGet(c *gin.Context) {
+	if c.ContentType() != binding.MIMEPOSTForm {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": "unsupported_media_type"})
+		return
+	}
 	var req DeviceAuthorizationRequest
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.ShouldBindWith(&req, binding.FormPost); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
 
+	dbAny := c.MustGet("db")
+	db, ok := dbAny.(*gorm.DB)
+	if !ok || db == nil {
+		c.AbortWithError(http.StatusInternalServerError, errors.New("Database is not available"))
+		return
+	}
+	q := query.Use(db)
+
 	// validate client_id
-	application, err := query.Application.Where(query.Application.ID.Eq(req.ClientID)).First()
+	application, err := q.Application.Where(q.Application.ID.Eq(req.ClientID)).First()
 	if err != nil || application == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_client"})
 		return
@@ -75,7 +90,7 @@ func DeviceAuthorizationGet(c *gin.Context) {
 
 	var authReq *model.AuthorizationRequest
 	// save the request parameters in the database transactionally
-	err = query.Q.Transaction(func(tx *query.Query) error {
+	err = q.Transaction(func(tx *query.Query) error {
 		now := time.Now().UTC()
 		authReq = &model.AuthorizationRequest{
 			ID:               ulid.Make().String(),

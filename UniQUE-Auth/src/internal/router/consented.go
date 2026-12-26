@@ -81,7 +81,10 @@ func ConsentedGet(c *gin.Context) {
 		parsedURL.RawQuery = urlQuery.Encode()
 
 		// 構築したURLへリダイレクト
-		c.Redirect(301, parsedURL.String())
+		c.Header("Cache-Control", "no-store")
+		c.Header("Pragma", "no-cache")
+		c.Header("Referrer-Policy", "no-referrer")
+		c.Redirect(http.StatusFound, parsedURL.String())
 		return
 	default:
 		c.JSON(400, gin.H{"error": "unsupported response_type"})

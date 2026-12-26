@@ -74,8 +74,11 @@ func main() {
 	query.SetDefault(dbConnection)
 
 	r := gin.New()
-	// カスタム slog ミドルウェアと、panic を slog に記録するリカバリーを登録
-	r.Use(middleware.SlogRecovery(), middleware.SlogMiddleware())
+	r.Use(
+		middleware.SlogRecovery(),
+		middleware.CORSMiddleware(environmentConfigs.FrontendURL),
+		middleware.SlogMiddleware(),
+	)
 
 	// Swagger Info
 	docs.SwaggerInfo.BasePath = "/"
@@ -123,6 +126,20 @@ func main() {
 		ig.POST("/totp/:uid/disable", router.DisableTOTP)
 		ig.POST("/password_reset/request", router.PasswordResetRequestPost)
 		ig.POST("/password_reset/confirm", router.PasswordResetConfirmPost)
+		ig.POST("/security/ceremony/:kind/:phase", router.VerifiedCeremony)
+		ig.POST("/security/step/:purpose/begin", router.StepBegin)
+		ig.POST("/security/step/:purpose/finish", router.StepFinish)
+		// WebAuthn registration and authentication endpoints are intentionally
+		// not exposed until the protocol flow is replaced with a complete,
+		// server-verified implementation (challenge persistence, attestation and
+		// assertion verification). Do not re-enable the former raw-ID flow.
+		ig.GET("/webauthn/credentials/:uid", router.WebAuthnCredentialsGet)
+		ig.DELETE("/webauthn/credentials/:id", router.WebAuthnCredentialDelete)
+		ig.GET("/webauthn/settings/:uid", router.WebAuthnSettingsGet)
+		ig.PUT("/webauthn/settings/:uid", router.WebAuthnSettingsUpdate)
+		ig.GET("/backup-codes/:uid", router.BackupCodesStatusGet)
+		ig.POST("/backup-codes/:uid/regenerate", router.BackupCodesRegenerate)
+		ig.POST("/backup-codes/authenticate", router.BackupCodesAuthenticate)
 	}
 
 	// Start server

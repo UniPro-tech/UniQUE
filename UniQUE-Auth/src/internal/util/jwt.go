@@ -44,6 +44,32 @@ func kidForKey(cfg config.Config) string {
 	return hex.EncodeToString(thumb[:])
 }
 
+// findPublicKeyByKid returns the public key matching the given kid header value.
+// It iterates all configured key pairs so that key rotation works correctly:
+// tokens signed with a previous (still valid) key can still be verified.
+// If no kid is provided or no match is found, it falls back to the first key pair.
+func findPublicKeyByKid(cfg config.Config, kid interface{}) *rsa.PublicKey {
+	if len(cfg.KeyPairs) == 0 {
+		return nil
+	}
+	kidStr, _ := kid.(string)
+	if kidStr != "" {
+		for i := range cfg.KeyPairs {
+			if cfg.KeyPairs[i].PublicKey.N == nil {
+				continue
+			}
+			if KidForPublicKey(cfg.KeyPairs[i].PublicKey) == kidStr {
+				return &cfg.KeyPairs[i].PublicKey
+			}
+		}
+	}
+	// Fallback: return the first valid key pair
+	if cfg.KeyPairs[0].PublicKey.N != nil {
+		return &cfg.KeyPairs[0].PublicKey
+	}
+	return nil
+}
+
 // KidForPublicKey は与えられた RSA 公開鍵の PKIX DER シグネチャの SHA-256 サムを
 // hex エンコードした文字列を返す。JWKS の `kid` と互換性を持つ。
 func KidForPublicKey(pub rsa.PublicKey) string {
@@ -62,14 +88,12 @@ func hasValidKeyPair(cfg config.Config) bool {
 	if len(cfg.KeyPairs) == 0 {
 		return false
 	}
-	kp := cfg.KeyPairs[0]
-	if kp.PublicKey.N == nil {
-		return false
+	for i := range cfg.KeyPairs {
+		if cfg.KeyPairs[i].PublicKey.N != nil && cfg.KeyPairs[i].PrivateKey.D != nil {
+			return true
+		}
 	}
-	if kp.PrivateKey.D == nil {
-		return false
-	}
-	return true
+	return false
 }
 
 func GenerateTokens(q *query.Query, config config.Config, consent *model.Consent, scopes, nonce string, logger *slog.Logger) (accessToken, IDToken, RefreshToken string, err error) {
@@ -406,11 +430,11 @@ func parseAccessToken(tokenString string, config config.Config, allowExpired boo
 		if token.Method != jwt.SigningMethodRS256 {
 			return nil, errors.New("unexpected signing method")
 		}
-		// 公開鍵が設定されていることを確認して返す
+		// 公開鍵が設定されていることを確認し、kid ヘッダーに一致する公開鍵を返す
 		if !hasValidKeyPair(config) {
 			return nil, ErrNoValidKeyPair
 		}
-		return &config.KeyPairs[0].PublicKey, nil
+		return findPublicKeyByKid(config, token.Header["kid"]), nil
 	}, parserOptions...)
 	if err != nil {
 		return nil, err
@@ -487,15 +511,15 @@ func ValidateSessionJWT(tokenString string, c *gin.Context) (sessionID, userID s
 		if token == nil {
 			return nil, errors.New("invalid token")
 		}
-		// Verify the signing method
-		if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok {
+		// Verify the signing method — only allow RS256 to prevent algorithm confusion attacks
+		if token.Method != jwt.SigningMethodRS256 {
 			return nil, errors.New("unexpected signing method")
 		}
-		// Return the public key for verification
+		// Return the public key matching the token's kid header
 		if !hasValidKeyPair(config) {
 			return nil, ErrNoValidKeyPair
 		}
-		return &config.KeyPairs[0].PublicKey, nil
+		return findPublicKeyByKid(config, token.Header["kid"]), nil
 	})
 	if err != nil {
 		return "", "", err

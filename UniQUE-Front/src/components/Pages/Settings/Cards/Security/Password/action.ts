@@ -1,5 +1,6 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { Session } from "@/classes/Session";
 import { AuthorizationErrors } from "@/errors/AuthorizationErrors";
 import { FormRequestErrors } from "@/errors/FormRequestErrors";
@@ -30,11 +31,11 @@ export const updateSettings = async (
       } as FormStatus;
     }
     await user.changePassword(currentPassword, newPassword);
+    (await cookies()).delete("session_jwt");
 
-    // 必要に応じて結果を返す
     return {
       status: "success",
-      message: "パスワードが更新されました。",
+      message: "パスワードを変更し、すべての端末からログアウトしました。再度ログインしてください。",
     } as FormStatus;
   } catch (error) {
     switch (error) {

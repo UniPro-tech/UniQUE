@@ -8,6 +8,7 @@ import (
 	"github.com/UniPro-tech/UniQUE-Auth/internal/query"
 	"github.com/UniPro-tech/UniQUE-Auth/internal/util"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -29,8 +30,12 @@ type RevocationRequest struct {
 // @Failure 500 {object} map[string]string
 // @Router /revocation [post]
 func Revocation(c *gin.Context) {
+	if c.ContentType() != binding.MIMEPOSTForm {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": "unsupported_media_type"})
+		return
+	}
 	var req RevocationRequest
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.ShouldBindWith(&req, binding.FormPost); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}

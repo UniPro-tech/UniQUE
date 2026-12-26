@@ -4,6 +4,7 @@ import {
   Devices as DevicesIcon,
   Logout as LogoutIcon,
   Public as PublicIcon,
+  Schedule as ScheduleIcon,
 } from "@mui/icons-material";
 import {
   Box,
@@ -14,14 +15,28 @@ import {
   List,
   ListItem,
   Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useMemo, useState } from "react";
 import type { SessionData } from "@/classes/Session";
 import { parseUA } from "@/libs/request";
+import { stepUp } from "@/libs/security";
 import type { FormStatus } from "../../Base";
 import { logoutSession } from "./action";
+
+/** Format remaining time until a date in a human-readable way. */
+function formatRemaining(target: Date): string {
+  const diff = target.getTime() - Date.now();
+  if (diff <= 0) return "期限切れ";
+  const totalMinutes = Math.floor(diff / 60_000);
+  if (totalMinutes < 60) return `${totalMinutes} 分`;
+  const hours = Math.floor(totalMinutes / 60);
+  if (hours < 24) return `${hours} 時間 ${totalMinutes % 60} 分`;
+  const days = Math.floor(hours / 24);
+  return `${days} 日 ${hours % 24} 時間`;
+}
 
 export default function SessionsSection({
   currentSessionId,
@@ -34,6 +49,13 @@ export default function SessionsSection({
     sessions: sessions as SessionData[],
     status: null as null | FormStatus,
   });
+
+  // Tick every 30s to keep the "expires in" labels fresh.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick((t) => t + 1), 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     if (latestResult.status) {
@@ -61,19 +83,39 @@ export default function SessionsSection({
   // セッションを最大5件に制限
   const displayedSessions = latestResult.sessions.slice(0, 5);
 
+  // Pre-compute per-session display info so re-renders are cheap.
+  const sessionInfo = useMemo(
+    () =>
+      displayedSessions.map((session) => {
+        const ua = session.userAgent ? parseUA(session.userAgent) : null;
+        const isDeleted = session.deletedAt !== null;
+        const isActive = session.id === activeSessionId && !isDeleted;
+        const expiresAt = new Date(session.expiresAt);
+        const remaining = formatRemaining(expiresAt);
+        const isExpired = expiresAt.getTime() <= Date.now();
+        const deviceLabel = ua
+          ? ua.browser !== "Unknown" || ua.os !== "Unknown"
+            ? `${ua.browser} · ${ua.os}`
+            : session.userAgent
+          : `セッション ${session.id.slice(0, 8)}`;
+        return { session, ua, isDeleted, isActive, expiresAt, remaining, isExpired, deviceLabel };
+      }),
+    [displayedSessions, activeSessionId],
+  );
+
   return (
     <Stack spacing={3}>
       {/* ヘッダー部分 */}
-      <Stack
-        direction="row"
-        spacing={2}
-        sx={{
-          alignItems: "center",
-        }}
-      >
+      <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
         <Typography variant="h6" component={"h4"}>
           セッション管理
         </Typography>
+        <Chip
+          label={`アクティブ ${latestResult.sessions.filter((s) => s.deletedAt === null && new Date(s.expiresAt).getTime() > Date.now()).length} 件`}
+          size="small"
+          color="primary"
+          variant="outlined"
+        />
         <Divider sx={{ flexGrow: 1 }} />
       </Stack>
 
@@ -82,19 +124,8 @@ export default function SessionsSection({
           現在アクティブなセッションはありません。
         </Typography>
       ) : (
-        <List
-          sx={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
-            p: 0,
-          }}
-        >
-          {displayedSessions.map((session) => {
-            const ua = session.userAgent ? parseUA(session.userAgent) : null;
-            const isDeleted = session.deletedAt !== null;
-            const isActive = session.id === activeSessionId && !isDeleted;
-
+        <List sx={{ display: "flex", flexDirection: "column", gap: 2, p: 0 }}>
+          {sessionInfo.map(({ session, isDeleted, isActive, expiresAt, remaining, isExpired, deviceLabel }) => {
             return (
               <ListItem key={session.id} disablePadding>
                 <Card
@@ -109,9 +140,7 @@ export default function SessionsSection({
                     gap: 2,
                     opacity: isDeleted ? 0.6 : 1,
                     transition: "box-shadow 0.2s",
-                    "&:hover": {
-                      boxShadow: isDeleted ? "none" : 1,
-                    },
+                    "&:hover": { boxShadow: isDeleted ? "none" : 1 },
                   }}
                 >
                   <Stack
@@ -147,11 +176,7 @@ export default function SessionsSection({
                           variant="subtitle1"
                           sx={{ fontWeight: "bold", lineHeight: 1.2 }}
                         >
-                          {ua
-                            ? ua.browser !== "Unknown" || ua.os !== "Unknown"
-                              ? `${ua.browser} - ${ua.os}`
-                              : session.userAgent
-                            : `セッション ${session.id.slice(0, 8)}`}
+                          {deviceLabel}
                         </Typography>
 
                         {isActive && (
@@ -160,6 +185,16 @@ export default function SessionsSection({
                             color="primary"
                             size="small"
                           />
+                        )}
+                        {session.isRemember && !isDeleted && (
+                          <Tooltip title="「この端末を記憶する」が有効です。期限まで自動で延長されます。">
+                            <Chip
+                              label="記憶済み"
+                              color="info"
+                              size="small"
+                              variant="outlined"
+                            />
+                          </Tooltip>
                         )}
                         {isDeleted && (
                           <Chip
@@ -184,20 +219,12 @@ export default function SessionsSection({
                       >
                         {session.ipAddress && (
                           <Stack
-                            direction={{ xs: "row" }}
+                            direction="row"
                             spacing={0.5}
-                            sx={{
-                              alignItems: { xs: "flex-start", sm: "center" },
-                            }}
+                            sx={{ alignItems: "center" }}
                           >
-                            <Stack
-                              direction="row"
-                              spacing={0.5}
-                              sx={{ alignItems: "center" }}
-                            >
-                              <PublicIcon fontSize="small" color="inherit" />
-                              <Typography variant="caption">IP:</Typography>
-                            </Stack>
+                            <PublicIcon fontSize="small" color="inherit" />
+                            <Typography variant="caption">IP:</Typography>
                             <Typography variant="caption">
                               {session.ipAddress}
                             </Typography>
@@ -205,27 +232,36 @@ export default function SessionsSection({
                         )}
                         {session.lastLoginAt && (
                           <Stack
-                            direction={{ xs: "column", sm: "row" }}
+                            direction="row"
                             spacing={0.5}
-                            sx={{
-                              alignItems: { xs: "flex-start", sm: "center" },
-                            }}
+                            sx={{ alignItems: "center" }}
                           >
-                            <Stack
-                              direction="row"
-                              spacing={0.5}
-                              sx={{ alignItems: "center" }}
-                            >
-                              <AccessTimeIcon
-                                fontSize="small"
-                                color="inherit"
-                              />
-                              <Typography variant="caption">
-                                最終ログイン:
-                              </Typography>
-                            </Stack>
+                            <AccessTimeIcon fontSize="small" color="inherit" />
                             <Typography variant="caption">
+                              最終ログイン:{" "}
                               {new Date(session.lastLoginAt).toLocaleString()}
+                            </Typography>
+                          </Stack>
+                        )}
+                        {!isDeleted && (
+                          <Stack
+                            direction="row"
+                            spacing={0.5}
+                            sx={{ alignItems: "center" }}
+                          >
+                            <ScheduleIcon
+                              fontSize="small"
+                              color={isExpired ? "error" : "inherit"}
+                            />
+                            <Typography
+                              variant="caption"
+                              sx={{
+                                color: isExpired ? "error.main" : undefined,
+                              }}
+                            >
+                              {isExpired
+                                ? "セッション期限切れ"
+                                : `残り ${remaining}`}
                             </Typography>
                           </Stack>
                         )}
@@ -237,7 +273,7 @@ export default function SessionsSection({
                   {!isDeleted && (
                     <Box
                       component="form"
-                      action={action}
+                      action={async data => {try {await stepUp(`end-session:${session.id}`);action(data)} catch {enqueueSnackbar("本人確認が完了しませんでした。", { variant: "error" })}}}
                       sx={{
                         width: { xs: "100%", sm: "auto" },
                         display: "flex",

@@ -2,12 +2,12 @@ package router
 
 import (
 	"bytes"
-	cryptRand "crypto/rand"
+	crand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/rand"
+	"math/big"
 	"net/http"
 	"time"
 
@@ -79,6 +79,21 @@ func PasswordResetRequestPost(c *gin.Context) {
 		})
 		return
 	}
+	var passwordLoginDisabled bool
+	if err := db.Table("webauthn_user_settings").
+		Where("user_id = ?", user.ID).
+		Select("passkey_only").
+		Scan(&passwordLoginDisabled).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check password login setting"})
+		return
+	}
+	if passwordLoginDisabled {
+		// Preserve the generic response while ensuring no reset capability is issued.
+		c.JSON(http.StatusOK, PasswordResetRequestResponse{
+			Message: "パスワードリセットメールを送信しました。メールを確認してください。",
+		})
+		return
+	}
 
 	// 検証コードを生成
 	code := generatePasswordResetCode()
@@ -112,11 +127,16 @@ func PasswordResetRequestPost(c *gin.Context) {
 }
 
 // generatePasswordResetCode 数字とアルファベットを含む検証コード（6文字）を生成
+// crypto/rand を使用することで、攻撃者がコードを予測できないようにする。
 func generatePasswordResetCode() string {
 	const charset = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 	code := make([]byte, 6)
 	for i := range code {
-		code[i] = charset[rand.Intn(len(charset))]
+		n, err := crand.Int(crand.Reader, big.NewInt(int64(len(charset))))
+		if err != nil {
+			panic(err) // crypto/rand failure is a system-level error
+		}
+		code[i] = charset[n.Int64()]
 	}
 	return string(code)
 }
@@ -124,7 +144,7 @@ func generatePasswordResetCode() string {
 // generateID ULIDを使用してユニークなIDを生成
 func generateID() string {
 	t := time.Now()
-	entropy := cryptRand.Reader
+	entropy := crand.Reader
 	return ulid.MustNew(ulid.Timestamp(t), entropy).String()
 }
 

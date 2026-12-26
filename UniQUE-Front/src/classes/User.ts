@@ -475,7 +475,7 @@ export class User {
   async changePassword(
     currentPassword: string | null,
     newPassword: string,
-  ): Promise<void> {
+  ): Promise<{ newSessionJwt?: string }> {
     const response = await apiPut(`/users/${this.id}/password/change`, {
       currentPassword: currentPassword ? currentPassword : undefined,
       newPassword,
@@ -483,6 +483,10 @@ export class User {
     if (!response.ok) {
       throw new Error(`Failed to change password: ${response.statusText}`);
     }
+    const data = (await response.json().catch(() => ({}))) as {
+      new_session_jwt?: string;
+    };
+    return { newSessionJwt: data.new_session_jwt };
   }
 
   /**

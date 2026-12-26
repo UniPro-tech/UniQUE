@@ -43,6 +43,8 @@ KubernetesのCronJobにより、1日1回、GitからCloneしたマイグレー�
 
 ## デプロイ
 
+Discord のメンバー照会には、API と Discord Bot の両方の Secret に同じ `DISCORD_LOOKUP_KEY`（32 バイト以上の乱数を Base64 化した値）を設定してください。Bot トークンやユーザーの署名鍵とは別の鍵です。照会ごとに対象の Discord ID に限定した有効期間 30 秒のサービス JWT を使います。鍵を設定しない場合、照会は拒否されます。
+
 Kubernetesへのデプロイには `deploy/helm/unique` のHelm Chartを使用します。
 リリース版ChartはHarborの `oci://registry.uniproject.jp/infra/unique` に公開されます。
 詳しい手順は[デプロイガイド](docs/kubernetes.md)を参照してください。
@@ -114,19 +116,33 @@ Kubernetesへのデプロイには `deploy/helm/unique` のHelm Chartを使用�
 
    このテストはAuthorization Code Flow with PKCE、ID Token検証、UserInfo、Refresh Tokenローテーション、旧トークンの再利用拒否、RFC 7009のトークン失効を確認します。
 
+### テスト用Compose環境
+
+テスト用DBを毎回初期化してAuth/APIを起動するには、リポジトリルートから次を実行します。
+
+```sh
+./dev/test-build.sh
+```
+
+この環境は通常の開発DBとは分離されており、毎回マイグレーションとシードデータを適用します。フロントエンドは `http://localhost:13000`、Authは `http://localhost:18000`、APIは `http://localhost:18001` で利用できます。終了する場合は次を実行します。
+
+```sh
+docker compose --project-name unique-test --file compose.test.yaml down --volumes
+```
+
 ### テストユーザー
 
-上記の手順6により開発用ユーザーを冪等に作成します。
+上記の手順6でシードSQLを実行すると、開発用ユーザーが作成されます。
 
-- User: `test`
-- Password: `testpassword`
+- 管理者ユーザー: `test` / `testpassword`
+- 一般ユーザー: `test-user` / `testpassword`
 
 ### シードデータについて
 
 認証情報は下記の通りです。
 
-- User: `test`
-- PW: `testpassword`
+- 管理者ユーザー: `test` / `testpassword`
+- 一般ユーザー: `test-user` / `testpassword`
 
 ### リリースとKubernetes
 

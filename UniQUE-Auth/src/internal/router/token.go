@@ -17,6 +17,7 @@ import (
 	"github.com/UniPro-tech/UniQUE-Auth/internal/query"
 	"github.com/UniPro-tech/UniQUE-Auth/internal/util"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -58,8 +59,14 @@ type TokenGetResponse struct {
 // @Failure      400  {object}  map[string]string
 // @Router       /token [post]
 func TokenPost(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+	if c.ContentType() != binding.MIMEPOSTForm {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": "unsupported_media_type"})
+		return
+	}
 	req := TokenGetRequest{}
-	if err := c.ShouldBind(&req); err != nil {
+	if err := c.ShouldBindWith(&req, binding.FormPost); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -150,7 +157,7 @@ func handleAuthorizationCodeGrant(c *gin.Context, req *TokenGetRequest, clientID
 			return errors.New("invalid_session")
 		}
 
-		session, err := tx.Session.Where(tx.Session.ID.Eq(*authReq.SessionID)).First()
+		session, err := tx.Session.Clauses(clause.Locking{Strength: "UPDATE"}).Where(tx.Session.ID.Eq(*authReq.SessionID), tx.Session.DeletedAt.IsNull(), tx.Session.ExpiresAt.Gt(now)).First()
 		if err != nil {
 			return err
 		}
@@ -302,10 +309,15 @@ func handleDeviceCodeGrant(c *gin.Context, req *TokenGetRequest, clientID string
 	var accessToken, idToken, refreshToken string
 
 	err := q.Transaction(func(tx *query.Query) error {
-		deviceAuthReq, err := tx.AuthorizationRequest.Where(
-			tx.AuthorizationRequest.DeviceCode.Eq(req.DeviceCode),
-			tx.AuthorizationRequest.ApplicationID.Eq(clientID),
-		).First()
+		// Row lock serializes concurrent token requests for the same device code.
+		// Without this, two pollers could both read the consented record before
+		// either deletes it, causing duplicate access tokens to be issued.
+		deviceAuthReq, err := tx.AuthorizationRequest.WithContext(c.Request.Context()).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where(
+				tx.AuthorizationRequest.DeviceCode.Eq(req.DeviceCode),
+				tx.AuthorizationRequest.ApplicationID.Eq(clientID),
+			).First()
 		if err != nil {
 			return err
 		}

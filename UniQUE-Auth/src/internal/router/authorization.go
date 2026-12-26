@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +48,8 @@ type AuthorizationResponse struct {
 }
 
 const authorizationCodeLifetime = 5 * time.Minute
+
+var errConsentRequired = errors.New("consent required")
 
 // AuthorizationGet godoc
 // @Summary authorization endpoint
@@ -196,6 +199,11 @@ func AuthorizationPost(c *gin.Context) {
 		c.Redirect(302, cfg.FrontendURL+"/signin?error=unauthorized")
 		return
 	}
+	// A signed JWT may outlive a session revoked by logout or password reset.
+	if err := db.Where("id = ? AND user_id = ? AND deleted_at IS NULL AND expires_at > ?", sessionID, userID, time.Now().UTC()).First(&model.Session{}).Error; err != nil {
+		c.Redirect(http.StatusFound, cfg.FrontendURL+"/signin?error=unauthorized")
+		return
+	}
 
 	// scope に紐づく権限要件を計算し、ユーザーがそれらの権限を持つか検証
 	requiredPerm := constants.Permission(0)
@@ -224,6 +232,10 @@ func AuthorizationPost(c *gin.Context) {
 		tx := query.Use(txDB)
 		var consent model.Consent
 		var user model.User
+		var session model.Session
+		if err := txDB.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ? AND deleted_at IS NULL AND expires_at > ?", sessionID, userID, now).First(&session).Error; err != nil {
+			return err
+		}
 
 		// Expired or already-consented requests must not issue a new authorization code.
 		lockedAuthReq, err := tx.AuthorizationRequest.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
@@ -317,7 +329,9 @@ func AuthorizationPost(c *gin.Context) {
 
 		// 認可コードの生成
 		bits128 := make([]byte, 32)
-		rand.Read(bits128)
+		if _, err := rand.Read(bits128); err != nil {
+			return err
+		}
 		authCode := base64.RawURLEncoding.EncodeToString(bits128)
 		codeExpiresAt := now.Add(authorizationCodeLifetime)
 
@@ -365,7 +379,7 @@ func AuthorizationPost(c *gin.Context) {
 	writeAuditLog(c, "CONSENT", "authorization_requests/"+authReq.ID, &userID, &authReq.ApplicationID, &sessionID, map[string]interface{}{
 		"method":     c.Request.Method,
 		"path":       c.Request.URL.Path,
-		"status":     http.StatusMovedPermanently,
+		"status":     http.StatusSeeOther,
 		"ip":         c.ClientIP(),
 		"user_agent": c.Request.UserAgent(),
 		"consent_id": newConsentId,
@@ -374,7 +388,9 @@ func AuthorizationPost(c *gin.Context) {
 	// redirect to /consented which will forward to the client's redirect_uri
 	config := c.MustGet("config").(*config.Config)
 	redirectTo := strings.TrimRight(config.IssuerURL, "/") + "/consented?authorization_id=" + authReq.ID
-	c.Redirect(http.StatusMovedPermanently, redirectTo)
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+	c.Redirect(http.StatusSeeOther, redirectTo)
 }
 
 // splitAndTrim splits a space-separated string into a slice of strings and trims spaces.
@@ -500,6 +516,18 @@ func InternalConsentedPost(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid session"})
 		return
 	}
+	if _, err := q.Session.Where(
+		q.Session.ID.Eq(sessionID),
+		q.Session.UserID.Eq(userID),
+		q.Session.ExpiresAt.Gt(time.Now().UTC()),
+	).First(); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid session"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check session"})
+		return
+	}
 
 	// scope に紐づく権限要件を計算し、ユーザーがそれらの権限を持つか検証
 	requiredPerm := constants.Permission(0)
@@ -523,16 +551,48 @@ func InternalConsentedPost(c *gin.Context) {
 	// DBの更新処理をすべて1つのトランザクションにまとめる
 	err = q.Transaction(func(tx *query.Query) error {
 		now := time.Now().UTC()
+		// Match AuthorizationPost's lock order: session before authorization
+		// request.  This avoids a cycle when a manual consent and a saved-consent
+		// reuse race for the same account.
+		if _, err := tx.Session.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
+			tx.Session.ID.Eq(sessionID),
+			tx.Session.UserID.Eq(userID),
+			tx.Session.DeletedAt.IsNull(),
+			tx.Session.ExpiresAt.Gt(now),
+		).First(); err != nil {
+			return err
+		}
 		lockedAuthReq, err := tx.AuthorizationRequest.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
 			tx.AuthorizationRequest.ID.Eq(authReq.ID),
 			tx.AuthorizationRequest.ExpiresAt.Gt(now),
 			tx.AuthorizationRequest.Code.IsNull(),
 			tx.AuthorizationRequest.IsConsented.Is(false),
+			tx.AuthorizationRequest.DeviceFlowDenied.Is(false),
 		).First()
 		if err != nil {
 			return err
 		}
 		authReq = lockedAuthReq
+
+		if slices.Contains(strings.Fields(derefPtr(authReq.Prompt)), "consent") {
+			return errConsentRequired
+		}
+		consent, err := tx.Consent.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
+			tx.Consent.UserID.Eq(userID),
+			tx.Consent.ApplicationID.Eq(authReq.ApplicationID),
+		).First()
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errConsentRequired
+		}
+		if err != nil {
+			return err
+		}
+		savedScopes := strings.Fields(consent.Scope)
+		for _, scope := range strings.Fields(authReq.Scope) {
+			if !slices.Contains(savedScopes, scope) {
+				return errConsentRequired
+			}
+		}
 
 		authReqUpdate := &model.AuthorizationRequest{
 			SessionID:   &sessionID,
@@ -540,18 +600,21 @@ func InternalConsentedPost(c *gin.Context) {
 		}
 
 		if authReq.ResponseType != nil && *authReq.ResponseType == "code" {
-			now := time.Now().UTC()
 			bits128 := make([]byte, 32)
-			rand.Read(bits128)
+			if _, err := rand.Read(bits128); err != nil {
+				return err
+			}
 			authCode := base64.RawURLEncoding.EncodeToString(bits128)
 			authReqUpdate.Code = &authCode
 			codeExpiresAt := now.Add(authorizationCodeLifetime)
+			authReqUpdate.CodeIssuedAt = &now
 			authReqUpdate.CodeExpiresAt = &codeExpiresAt
 
 			if _, err := tx.AuthorizationRequest.Where(tx.AuthorizationRequest.ID.Eq(authReq.ID)).Select(
 				tx.AuthorizationRequest.SessionID,
 				tx.AuthorizationRequest.IsConsented,
 				tx.AuthorizationRequest.Code,
+				tx.AuthorizationRequest.CodeIssuedAt,
 				tx.AuthorizationRequest.CodeExpiresAt,
 			).Updates(authReqUpdate); err != nil {
 				return err
@@ -569,6 +632,10 @@ func InternalConsentedPost(c *gin.Context) {
 	})
 
 	if err != nil {
+		if errors.Is(err, errConsentRequired) {
+			c.JSON(http.StatusConflict, gin.H{"error": "consent_required"})
+			return
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid authorization request"})
 			return
@@ -591,27 +658,52 @@ func InternalConsentedPost(c *gin.Context) {
 func InternalAuthorizationDenied(c *gin.Context) {
 	id := c.Param("id")
 
-	authReq, err := query.AuthorizationRequest.Where(
-		query.AuthorizationRequest.ID.Eq(id),
-		query.AuthorizationRequest.IsConsented.Eq(false),
-		query.AuthorizationRequest.DeviceFlowDenied.Eq(false),
-	).First()
-	if err != nil || authReq == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid authorization request"})
+	dbAny := c.MustGet("db")
+	db, ok := dbAny.(*gorm.DB)
+	if !ok || db == nil {
+		c.AbortWithError(http.StatusInternalServerError, errors.New("Database is not available"))
 		return
 	}
+	q := query.Use(db)
 
-	result, err := query.AuthorizationRequest.Where(
-		query.AuthorizationRequest.ID.Eq(id),
-		query.AuthorizationRequest.IsConsented.Eq(false),
-		query.AuthorizationRequest.DeviceFlowDenied.Eq(false),
-	).Update(query.AuthorizationRequest.DeviceFlowDenied, true)
+	// Read with a row lock and mark as denied atomically within one transaction.
+	// The WHERE clause on IsConsented/DeviceFlowDenied makes the update
+	// idempotent under concurrent requests: exactly one caller can flip the flag.
+	err := q.Transaction(func(tx *query.Query) error {
+		authReq, err := tx.AuthorizationRequest.WithContext(c.Request.Context()).
+			Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where(
+				tx.AuthorizationRequest.ID.Eq(id),
+				tx.AuthorizationRequest.IsConsented.Eq(false),
+				tx.AuthorizationRequest.DeviceFlowDenied.Eq(false),
+			).First()
+		if err != nil || authReq == nil {
+			return gorm.ErrRecordNotFound
+		}
+
+		res, err := tx.AuthorizationRequest.Where(
+			tx.AuthorizationRequest.ID.Eq(id),
+			tx.AuthorizationRequest.IsConsented.Eq(false),
+			tx.AuthorizationRequest.DeviceFlowDenied.Eq(false),
+		).Update(query.AuthorizationRequest.DeviceFlowDenied, true)
+		if err != nil {
+			return err
+		}
+		if res.RowsAffected != 1 {
+			return errors.New("state_changed")
+		}
+		return nil
+	})
 	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid authorization request"})
+			return
+		}
+		if err.Error() == "state_changed" {
+			c.JSON(http.StatusConflict, gin.H{"error": "authorization request state changed"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update authorization request"})
-		return
-	}
-	if result.RowsAffected != 1 {
-		c.JSON(http.StatusConflict, gin.H{"error": "authorization request state changed"})
 		return
 	}
 	c.Status(http.StatusAccepted)
@@ -628,7 +720,15 @@ func InternalAuthorizationDenied(c *gin.Context) {
 func InternalDeviceAuthorizationGet(c *gin.Context) {
 	userCode := c.Param("id")
 
-	authReq, err := query.AuthorizationRequest.Where(query.AuthorizationRequest.UserCode.Eq(userCode)).First()
+	dbAny := c.MustGet("db")
+	db, ok := dbAny.(*gorm.DB)
+	if !ok || db == nil {
+		c.AbortWithError(http.StatusInternalServerError, errors.New("Database is not available"))
+		return
+	}
+	q := query.Use(db)
+
+	authReq, err := q.AuthorizationRequest.Where(q.AuthorizationRequest.UserCode.Eq(userCode)).First()
 	if err != nil || authReq == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid authorization request"})
 		return

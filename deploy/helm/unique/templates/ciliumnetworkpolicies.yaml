@@ -17,7 +17,12 @@ spec:
         - ports: [{ port: "8080", protocol: TCP }]
           rules:
             http:
+              - { method: GET, path: "^/\\.well-known/jwks\\.json$" }
               - { path: "^/internal/authentication$" }
+              - { method: POST, path: "^/internal/backup-codes/authenticate$" }
+              - { path: "^/internal/security/.*$" }
+              - { path: "^/internal/webauthn/(credentials|settings)/.*$" }
+              - { path: "^/internal/backup-codes/.*$" }
               - { path: "^/internal/auth-requests/.*$" }
               - { path: "^/internal/consents$" }
               - { path: "^/internal/consents/.*$" }
@@ -35,6 +40,7 @@ spec:
         - ports: [{ port: "8080", protocol: TCP }]
           rules:
             http:
+              - { method: GET, path: "^/\\.well-known/jwks\\.json$" }
               - { method: POST, path: "^/internal/password_hash$" }
               - { method: GET, path: "^/internal/session_verify$" }
               - { method: GET, path: "^/internal/token_verify$" }
@@ -57,6 +63,8 @@ spec:
         - ports: [{ port: "8080", protocol: TCP }]
           rules:
             http:
+              - { method: GET, path: "^/applications/[0-9A-HJKMNP-TV-Z]{26}$" }
+              - { method: GET, path: "^/users/[0-9A-HJKMNP-TV-Z]{26}$" }
               - { path: "^/internal/users$" }
               - { path: "^/internal/users/.*$" }
     - fromEndpoints:
@@ -67,6 +75,5 @@ spec:
         - ports: [{ port: "8080", protocol: TCP }]
           rules:
             http:
-              - { method: GET, path: "^/internal/users/external_identities/search$" }
-              - { method: GET, path: "^/internal/users/.*$" }
+              - { method: GET, path: "^/internal/services/discord/member-profile/[0-9]+$" }
 {{- end }}

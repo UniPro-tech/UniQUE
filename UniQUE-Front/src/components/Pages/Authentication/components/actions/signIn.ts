@@ -13,7 +13,7 @@ export const submitMfa = async (formData: FormData) => {
 };
 
 const signIn = async (formData: FormData, type: Credentials["type"]) => {
-  const username = formData.get("username") as string;
+  const username = (formData.get("username") as string).trim();
   const password = formData.get("password") as string | undefined;
   const is_remember = formData.get("remember") === "on";
   const code = formData.get("code") as string | undefined;

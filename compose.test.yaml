@@ -1,0 +1,144 @@
+services:
+  db:
+    image: mysql:26.7
+    environment:
+      MYSQL_ROOT_PASSWORD: Rootpassword
+      MYSQL_DATABASE: unique_test
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\""]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  db-migrate:
+    build:
+      context: ./UniQUE-DB
+      dockerfile: Dockerfile.dev
+      platforms:
+        - linux/amd64
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: mysql://root:Rootpassword@tcp(db:3306)/unique_test?multiStatements=true
+
+  db-seed:
+    image: mysql:26.7
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    environment:
+      MYSQL_PWD: Rootpassword
+    volumes:
+      - ./UniQUE-DB/manual:/seed:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        # Idempotent seed: skip if functions/triggers already exist
+        if mysql -h db -uroot -e "SELECT 1" unique_test 2>/dev/null; then
+          echo "DB reachable, checking existing objects..."
+          HAS_FUNC=$(mysql -h db -uroot -N -B -e "SELECT COUNT(*) FROM information_schema.routines WHERE ROUTINE_SCHEMA='unique_test' AND ROUTINE_NAME='to_crockford_b32'" unique_test)
+          if [ "$$HAS_FUNC" = "0" ]; then
+            echo "Creating functions and triggers..."
+            mysql -h db -uroot unique_test < /seed/1_functions.sql
+            mysql -h db -uroot unique_test < /seed/2_announce_ulid.sql
+          else
+            echo "Functions already exist, skipping function/trigger creation."
+          fi
+          # Seed data: only insert if users table is empty
+          USER_COUNT=$(mysql -h db -uroot -N -B -e "SELECT COUNT(*) FROM users" unique_test)
+          if [ "$$USER_COUNT" = "0" ]; then
+            echo "Seeding initial data..."
+            mysql -h db -uroot unique_test < /seed/3_seed.sql
+          else
+            echo "Users already seeded ($$USER_COUNT users), skipping seed data."
+          fi
+        else
+          echo "ERROR: Cannot reach database!" >&2
+          exit 1
+        fi
+
+  auth:
+    build:
+      context: ./UniQUE-Auth
+      dockerfile: Dockerfile
+      platforms:
+        - linux/amd64
+    depends_on:
+      db-seed:
+        condition: service_completed_successfully
+    env_file:
+      - ./UniQUE-Auth/.env
+    environment:
+      DB_DSN: root:Rootpassword@tcp(db:3306)/unique_test?charset=utf8mb4&parseTime=True&loc=Local
+      CONFIG_ISSUER_URL: http://localhost:18000
+      CONFIG_FRONTEND_URL: http://localhost:13000
+      CONFIG_WEBAUTHN_ORIGIN: http://localhost:13000
+      CONFIG_MAIL_SERVER_URL: http://mailserver:8080
+    ports:
+      - "18000:8080"
+
+  mailserver:
+    build:
+      context: ./UniQUE-MailServer
+      dockerfile: Dockerfile
+      platforms:
+        - linux/amd64
+    env_file:
+      - ./UniQUE-MailServer/.env
+
+  api:
+    build:
+      context: ./UniQUE-API
+      dockerfile: Dockerfile
+      platforms:
+        - linux/amd64
+    depends_on:
+      db-seed:
+        condition: service_completed_successfully
+      auth:
+        condition: service_started
+      mailserver:
+        condition: service_started
+    env_file:
+      - ./UniQUE-API/.env
+    environment:
+      DB_DSN: root:Rootpassword@tcp(db:3306)/unique_test?charset=utf8mb4&parseTime=True&loc=Local
+      CONFIG_ISSUER_URL: http://localhost:18000
+      CONFIG_ISSUER_INTERNAL_URL: http://auth:8080
+      CONFIG_FRONTEND_URL: http://localhost:13000
+      CONFIG_EMAIL_SENDER_URL: http://mailserver:8080
+    ports:
+      - "18001:8080"
+
+  front:
+    build:
+      context: ./UniQUE-Front
+      dockerfile: Dockerfile.dev
+    depends_on:
+      auth:
+        condition: service_started
+      api:
+        condition: service_started
+    env_file:
+      - ./UniQUE-Front/.env.compose
+    environment:
+      NEXT_PUBLIC_AUTH_API_URL: http://localhost:18000
+      NEXT_PUBLIC_RESOURCE_API_URL: http://localhost:18001
+      NEXT_PUBLIC_FRONTEND_URL: http://localhost:13000
+    # Bun loads .env automatically and would overwrite these test URLs with
+    # local-development ports. Let Next.js read the Compose-provided values.
+    command: ["bun", "--no-env-file", "run", "dev", "--hostname", "0.0.0.0"]
+    ports:
+      - "13000:3000"
+    volumes:
+      - ./UniQUE-Front:/app
+      # Next.js also loads /app/.env itself. Mask the local-development file
+      # with the test configuration so client bundles use the mapped ports.
+      - ./UniQUE-Front/.env.compose:/app/.env:ro
+      - front-node-modules:/app/node_modules
+
+volumes:
+  front-node-modules:

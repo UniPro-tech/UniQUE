@@ -25,3 +25,20 @@ MySQL service as the host. Seal this new value with `cert.pem` and add it to
 plaintext DSN. The checked-in SealedSecret still needs this new encrypted key.
 Keep `MYSQL_ACCESS_URI` unchanged: migrations continue to use its `mysql://` URI
 format.
+
+## WebAuthn keys
+
+Passkey support requires the Auth Secret (`unique-auth-secrets`) to contain the
+following plaintext values before sealing and applying it.  They are public
+relying-party metadata, but must be supplied through the environment-specific
+Secret rather than committed to this repository:
+
+```text
+CONFIG_WEBAUTHN_RPID=auth.example.com
+CONFIG_WEBAUTHN_ORIGIN=https://app.example.com
+CONFIG_WEBAUTHN_RP_DISPLAY_NAME=UniQUE
+```
+
+Deploy every Auth replica with these keys before exposing passkey-only login in
+the frontend.  During a rolling upgrade, wait for the Auth rollout to complete
+before enabling the setting, because an older Auth binary cannot enforce it.

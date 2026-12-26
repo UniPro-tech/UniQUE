@@ -24,6 +24,7 @@ import { QRCodeCanvas } from "qrcode.react";
 import { useActionState, useEffect, useState } from "react";
 import type { UserData } from "@/classes/types/User";
 import { disableTOTP, generateTOTP, verifyTOTP } from "./action";
+import { stepUp } from "@/libs/security";
 
 export default function TOTPSection({ user }: { user: UserData }) {
   const isEnabled = user.isTotpEnabled === true;
@@ -99,6 +100,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
         setOpenDisableDialog(false);
         setDisablePassword("");
         setLocalEnabled(false);
+		window.dispatchEvent(new Event("totp-updated"));
       });
     }
   }, [disableResult]);
@@ -228,7 +230,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
                 </Typography>
               </Box>
 
-              <Box component="form" action={verifyAction} sx={{ mt: 1 }}>
+              <Box component="form" action={async data=>{try{await stepUp("totp-verify");verifyAction(data)}catch{enqueueSnackbar("本人確認が完了しませんでした。",{variant:"error"})}}} sx={{ mt: 1 }}>
                 <Stack
                   direction={{ xs: "column", sm: "row" }}
                   spacing={2}
@@ -272,7 +274,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
           <DialogContentText sx={{ mb: 2 }} variant="body2">
             セキュリティ上の理由から、続行するには現在のパスワードを入力してください。
           </DialogContentText>
-          <Box component="form" action={genAction} id="totp-gen-form">
+          <Box component="form" action={async data=>{try{await stepUp("totp-begin");genAction(data)}catch{enqueueSnackbar("本人確認が完了しませんでした。",{variant:"error"})}}} id="totp-gen-form">
             <input type="hidden" name="user_id" value={user.id} />
             <TextField
               autoFocus
@@ -324,7 +326,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
           <DialogContentText sx={{ mb: 2 }} variant="body2">
             アカウントのセキュリティレベルが低下します。続行するには現在のパスワードを入力してください。
           </DialogContentText>
-          <Box component="form" action={disableAction} id="totp-disable-form">
+          <Box component="form" action={async data=>{try{await stepUp("totp-disable");disableAction(data)}catch{enqueueSnackbar("本人確認が完了しませんでした。",{variant:"error"})}}} id="totp-disable-form">
             <TextField
               autoFocus
               margin="dense"

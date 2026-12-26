@@ -55,29 +55,6 @@ func AuthMiddleware() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		// GET /users（ユーザー一覧取得）は認証オプション、認可不要（トークンがあれば検証して権限に応じた情報を返す）
-		if c.Request.Method == "GET" && c.Request.URL.Path == "/users" {
-			authorization := c.GetHeader("Authorization")
-			token := extractToken(authorization)
-			if token != "" {
-				cfg := c.MustGet("config").(config.Config)
-				db, _ := c.MustGet("db").(*gorm.DB)
-				claims, user, isOAuth, scope := validateToken(token, cfg, db, c)
-				if claims != nil && user != nil {
-					c.Set("claims", claims)
-					c.Set("user", user)
-				}
-				if claims != nil {
-					c.Set("claims", claims)
-				}
-				if isOAuth {
-					c.Set("isOAuth", true)
-					c.Set("scope", scope)
-				}
-			}
-			c.Next()
-			return
-		}
 		// GET /users/:id（単一ユーザー取得）は認証オプション、認可不要（トークンがあれば検証して権限に応じた情報を返す）
 		// ただしサブパス（例: /users/:id/roles）には認証が必須
 		if c.Request.Method == "GET" && strings.HasPrefix(c.Request.URL.Path, "/users/") {
