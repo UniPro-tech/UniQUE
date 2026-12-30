@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.19.2](https://github.com/UniPro-tech/UniQUE/compare/v1.19.1...v1.19.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/gin-gonic/gin to v1.13.0 ([#228](https://github.com/UniPro-tech/UniQUE/issues/228)) ([@uniproject-renovate](https://github.com/uniproject-renovate)[bot]) ([39523bc](https://github.com/UniPro-tech/UniQUE/commit/39523bc1c9d807a47a0a1e8c725e5d855b3dac52))
+* **deps:** update module gorm.io/driver/mysql to v1.6.1 ([#229](https://github.com/UniPro-tech/UniQUE/issues/229)) ([@uniproject-renovate](https://github.com/uniproject-renovate)[bot]) ([4367ccb](https://github.com/UniPro-tech/UniQUE/commit/4367ccb62b94fa904a6121ff2389deb13912327f))
+* **README:** url miss ([@yuito-it](https://github.com/yuito-it)) ([3a68ea2](https://github.com/UniPro-tech/UniQUE/commit/3a68ea276de4db8f7bc8eebca230e52f12a27045))
+
 ## [1.19.1](https://github.com/UniPro-tech/UniQUE/compare/v1.19.0...v1.19.1) (2026-12-24)
 
 
