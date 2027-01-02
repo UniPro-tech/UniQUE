@@ -5,6 +5,8 @@ on:
     branches: [main]
     types: [opened, edited, synchronize]
 
+permissions: {}
+
 jobs:
   lint:
     runs-on: ubuntu-latest
