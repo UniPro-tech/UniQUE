@@ -107,20 +107,42 @@ func handleAuthorizationCodeGrant(c *gin.Context, req *TokenGetRequest, clientID
 
 	var accessToken, idToken, refreshToken string
 
-	err := q.Transaction(func(tx *query.Query) error {
-		now := time.Now().UTC()
-		authReq, err := tx.AuthorizationRequest.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
-			tx.AuthorizationRequest.Code.Eq(req.Code),
-			tx.AuthorizationRequest.ApplicationID.Eq(clientID),
-			tx.AuthorizationRequest.Code.IsNotNull(),
-			tx.AuthorizationRequest.IsConsented.Is(true),
-			tx.AuthorizationRequest.ExpiresAt.Gt(now),
-			tx.AuthorizationRequest.CodeExpiresAt.Gt(now),
+	// Discover the lock targets outside the transaction. Only the locked
+	// reads below authorize issuance, in the same order as both consent paths.
+	target, err := q.AuthorizationRequest.Select(q.AuthorizationRequest.ID, q.AuthorizationRequest.SessionID).Where(
+		q.AuthorizationRequest.Code.Eq(req.Code),
+		q.AuthorizationRequest.ApplicationID.Eq(clientID),
+	).First()
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (target.SessionID == nil || *target.SessionID == "")) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant", "error_description": "authorization code not found"})
+		return
+	}
+	if err != nil {
+		c.AbortWithError(http.StatusInternalServerError, err)
+		return
+	}
+
+	err = q.Transaction(func(tx *query.Query) error {
+		session, err := tx.Session.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
+			tx.Session.ID.Eq(*target.SessionID),
+			tx.Session.DeletedAt.IsNull(),
 		).First()
 		if err != nil {
 			return err
 		}
-		if authReq == nil {
+		authReq, err := tx.AuthorizationRequest.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
+			tx.AuthorizationRequest.ID.Eq(target.ID),
+			tx.AuthorizationRequest.SessionID.Eq(session.ID),
+			tx.AuthorizationRequest.Code.Eq(req.Code),
+			tx.AuthorizationRequest.ApplicationID.Eq(clientID),
+			tx.AuthorizationRequest.IsConsented.Is(true),
+		).First()
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		if !session.ExpiresAt.After(now) || !authReq.ExpiresAt.After(now) ||
+			authReq.CodeExpiresAt == nil || !authReq.CodeExpiresAt.After(now) {
 			return gorm.ErrRecordNotFound
 		}
 
@@ -151,15 +173,6 @@ func handleAuthorizationCodeGrant(c *gin.Context, req *TokenGetRequest, clientID
 			if subtle.ConstantTimeCompare([]byte(expected), []byte(challenge)) != 1 {
 				return errors.New("pkce_verification_failed")
 			}
-		}
-
-		if authReq.SessionID == nil || *authReq.SessionID == "" {
-			return errors.New("invalid_session")
-		}
-
-		session, err := tx.Session.Clauses(clause.Locking{Strength: "UPDATE"}).Where(tx.Session.ID.Eq(*authReq.SessionID), tx.Session.DeletedAt.IsNull(), tx.Session.ExpiresAt.Gt(now)).First()
-		if err != nil {
-			return err
 		}
 
 		consent, err := tx.Consent.Where(

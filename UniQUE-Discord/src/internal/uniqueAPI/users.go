@@ -43,13 +43,18 @@ func GetUserInfo(ctx *internal.BotContext, userID snowflake.ID) (*UserDTO, error
 	}
 	host := req.URL.Hostname()
 	loopback := strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
-	if req.URL.Scheme != "https" && !(req.URL.Scheme == "http" && loopback) {
-		return nil, errors.New("Discord profile lookup requires HTTPS outside loopback")
+	// The chart routes this exact Service through Cilium. Never proxy its bearer token.
+	internalAPI := strings.TrimRight(ctx.Config.UniqueAPIBaseURL, "/") == "http://api"
+	if req.URL.Scheme != "https" && (req.URL.Scheme != "http" || !(loopback || internalAPI)) {
+		return nil, errors.New("Discord profile lookup requires HTTPS outside loopback or http://api")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	requestID, traceID := newID(16), newID(16)
 	setCorrelation(req, requestID, traceID)
 	client := http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if internalAPI {
+		client.Transport = &http.Transport{DisableKeepAlives: true}
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, err

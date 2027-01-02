@@ -21,43 +21,65 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import { QRCodeCanvas } from "qrcode.react";
-import { startTransition, useActionState, useEffect, useState } from "react";
+import {
+  startTransition,
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { UserData } from "@/classes/types/User";
-import { disableTOTP, generateTOTP, verifyTOTP } from "./action";
 import { stepUp } from "@/libs/security";
+import { disableTOTP, generateTOTP, verifyTOTP } from "./action";
 
-function withStepUp(purpose: string, action: (data: FormData) => void) {
-  return async (data: FormData) => {
-    try {
-      await stepUp(purpose);
-      startTransition(() => action(data));
-    } catch {
-      enqueueSnackbar("本人確認が完了しませんでした。", { variant: "error" });
-    }
-  };
-}
-
-export default function TOTPSection({ user, enabled, onEnabledChange }: {
+export default function TOTPSection({
+  user,
+  enabled,
+  onEnabledChange,
+}: {
   user: UserData;
   enabled: boolean;
   onEnabledChange: (enabled: boolean) => void;
 }) {
-
-  const [genResult, genAction] = useActionState(
+  const [genResult, genAction, generating] = useActionState(
     generateTOTP,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     null as null | any,
   );
-  const [verifyResult, verifyAction] = useActionState(
+  const [verifyResult, verifyAction, verifying] = useActionState(
     verifyTOTP,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     null as null | { valid: boolean } | any,
   );
-  const [disableResult, disableAction] = useActionState(
+  const [disableResult, disableAction, disabling] = useActionState(
     disableTOTP,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     null as null | any,
   );
+
+  const checking = useRef(false);
+  const [checkingIdentity, setCheckingIdentity] = useState(false);
+  const busy = checkingIdentity || generating || verifying || disabling;
+  const progress = checkingIdentity ? "本人確認中…" : "処理中…";
+
+  function withStepUp(purpose: string, action: (data: FormData) => void) {
+    return async (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (busy || checking.current) return;
+      const data = new FormData(event.currentTarget);
+      checking.current = true;
+      setCheckingIdentity(true);
+      try {
+        await stepUp(purpose);
+        startTransition(() => action(data));
+      } catch {
+        enqueueSnackbar("本人確認が完了しませんでした。", { variant: "error" });
+      } finally {
+        checking.current = false;
+        setCheckingIdentity(false);
+      }
+    };
+  }
 
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -242,7 +264,11 @@ export default function TOTPSection({ user, enabled, onEnabledChange }: {
                 </Typography>
               </Box>
 
-              <Box component="form" action={withStepUp("totp-verify", verifyAction)} sx={{ mt: 1 }}>
+              <Box
+                component="form"
+                onSubmit={withStepUp("totp-verify", verifyAction)}
+                sx={{ mt: 1 }}
+              >
                 <Stack
                   direction={{ xs: "column", sm: "row" }}
                   spacing={2}
@@ -261,11 +287,11 @@ export default function TOTPSection({ user, enabled, onEnabledChange }: {
                     type="submit"
                     variant="contained"
                     color="primary"
-                    disabled={!code}
+                    disabled={busy || !code}
                     sx={{ whiteSpace: "nowrap", py: 1 }}
                     disableElevation
                   >
-                    有効化
+                    {busy ? progress : "有効化"}
                   </Button>
                 </Stack>
               </Box>
@@ -277,7 +303,7 @@ export default function TOTPSection({ user, enabled, onEnabledChange }: {
       {/* セットアップ用パスワードダイアログ */}
       <Dialog
         open={openDialog}
-        onClose={() => setOpenDialog(false)}
+        onClose={() => !busy && setOpenDialog(false)}
         fullWidth
         maxWidth="xs"
       >
@@ -286,7 +312,11 @@ export default function TOTPSection({ user, enabled, onEnabledChange }: {
           <DialogContentText sx={{ mb: 2 }} variant="body2">
             セキュリティ上の理由から、続行するには現在のパスワードを入力してください。
           </DialogContentText>
-          <Box component="form" action={withStepUp("totp-begin", genAction)} id="totp-gen-form">
+          <Box
+            component="form"
+            onSubmit={withStepUp("totp-begin", genAction)}
+            id="totp-gen-form"
+          >
             <input type="hidden" name="user_id" value={user.id} />
             <TextField
               autoFocus
@@ -306,6 +336,7 @@ export default function TOTPSection({ user, enabled, onEnabledChange }: {
           >
             <Button
               onClick={() => setOpenDialog(false)}
+              disabled={busy}
               color="inherit"
               sx={{ width: { xs: "100%", sm: "auto" } }}
             >
@@ -314,11 +345,12 @@ export default function TOTPSection({ user, enabled, onEnabledChange }: {
             <Button
               type="submit"
               form="totp-gen-form"
+              disabled={busy}
               variant="contained"
               disableElevation
               sx={{ width: { xs: "100%", sm: "auto" } }}
             >
-              確認して生成
+              {busy ? progress : "確認して生成"}
             </Button>
           </DialogActions>
         </DialogContent>
@@ -327,7 +359,7 @@ export default function TOTPSection({ user, enabled, onEnabledChange }: {
       {/* 無効化用パスワードダイアログ */}
       <Dialog
         open={openDisableDialog}
-        onClose={() => setOpenDisableDialog(false)}
+        onClose={() => !busy && setOpenDisableDialog(false)}
         fullWidth
         maxWidth="xs"
       >
@@ -338,7 +370,11 @@ export default function TOTPSection({ user, enabled, onEnabledChange }: {
           <DialogContentText sx={{ mb: 2 }} variant="body2">
             アカウントのセキュリティレベルが低下します。続行するには現在のパスワードを入力してください。
           </DialogContentText>
-          <Box component="form" action={withStepUp("totp-disable", disableAction)} id="totp-disable-form">
+          <Box
+            component="form"
+            onSubmit={withStepUp("totp-disable", disableAction)}
+            id="totp-disable-form"
+          >
             <TextField
               autoFocus
               margin="dense"
@@ -357,6 +393,7 @@ export default function TOTPSection({ user, enabled, onEnabledChange }: {
           >
             <Button
               onClick={() => setOpenDisableDialog(false)}
+              disabled={busy}
               color="inherit"
               sx={{ width: { xs: "100%", sm: "auto" } }}
             >
@@ -365,12 +402,13 @@ export default function TOTPSection({ user, enabled, onEnabledChange }: {
             <Button
               type="submit"
               form="totp-disable-form"
+              disabled={busy}
               variant="contained"
               color="error"
               disableElevation
               sx={{ width: { xs: "100%", sm: "auto" } }}
             >
-              無効化する
+              {busy ? progress : "無効化する"}
             </Button>
           </DialogActions>
         </DialogContent>

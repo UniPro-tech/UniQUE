@@ -129,7 +129,7 @@ const callback = redirectLocation(await request(`${auth}${completed.pathname}${c
 assert.equal(callback.searchParams.get("state"), "consent-regression");
 const code = callback.searchParams.get("code");
 assert.ok(code);
-const exchange = await request(`${auth}/token`, {
+const exchangeCode = () => request(`${auth}/token`, {
   method: "POST",
   body: new URLSearchParams({
     grant_type: "authorization_code",
@@ -139,7 +139,20 @@ const exchange = await request(`${auth}/token`, {
     code,
   }),
 });
+// Race two redemptions with a saved-consent retry for the same request.
+const [first, second, retry] = await Promise.all([
+  exchangeCode(),
+  exchangeCode(),
+  request(`${auth}/internal/auth-requests/${afterSignIn.requestId}/consented`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${secondSession.token}` },
+  }),
+]);
+assert.equal(retry.status, 400);
+const [exchange, duplicate] = [first, second].sort((a, b) => a.status - b.status);
 assert.equal(exchange.status, 200);
+assert.equal(duplicate.status, 400);
+assert.equal((await duplicate.json()).error, "invalid_grant");
 assert.equal(exchange.headers.get("cache-control"), "no-store");
 assert.ok((await exchange.json()).access_token);
 

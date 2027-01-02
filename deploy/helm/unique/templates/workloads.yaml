@@ -198,6 +198,9 @@ spec:
           imagePullPolicy: {{ .Values.discord.image.pullPolicy }}
           envFrom:
             - secretRef: { name: {{ .Values.discord.existingSecret }} }
+          env:
+            - name: CONFIG_UNIQUE_API_BASE_URL
+              value: "http://api"
           resources: {{ toYaml .Values.discord.resources | nindent 12 }}
 ---
 apiVersion: apps/v1
