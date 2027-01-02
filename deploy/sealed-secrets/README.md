@@ -26,6 +26,9 @@ plaintext DSN. The checked-in SealedSecret still needs this new encrypted key.
 Keep `MYSQL_ACCESS_URI` unchanged: migrations continue to use its `mysql://` URI
 format.
 
+For Discord profile lookup, set `CONFIG_UNIQUE_API_BASE_URL` to an HTTPS
+endpoint. HTTP is accepted only for loopback addresses and localhost.
+
 ## WebAuthn keys
 
 Passkey support requires the Auth Secret (`unique-auth-secrets`) to contain the
@@ -34,11 +37,11 @@ relying-party metadata, but must be supplied through the environment-specific
 Secret rather than committed to this repository:
 
 ```text
-CONFIG_WEBAUTHN_RPID=auth.example.com
+CONFIG_WEBAUTHN_RPID=app.example.com
 CONFIG_WEBAUTHN_ORIGIN=https://app.example.com
 CONFIG_WEBAUTHN_RP_DISPLAY_NAME=UniQUE
 ```
 
 Deploy every Auth replica with these keys before exposing passkey-only login in
 the frontend.  During a rolling upgrade, wait for the Auth rollout to complete
-before enabling the setting, because an older Auth binary cannot enforce it.
+before deploying the new Front (which also relies on Auth to verify saved consent), because an older Auth binary cannot enforce it.

@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/oklog/ulid/v2"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type AuthenticationRequest struct {
@@ -75,36 +76,22 @@ func AuthenticationPost(c *gin.Context) {
 			c.JSON(401, gin.H{"error": "Invalid credentials", "reason": reason})
 			return
 		}
-		var passkeyOnly bool
-		if err := db.Table("webauthn_user_settings").
-			Where("user_id = ?", user.ID).
-			Select("passkey_only").
-			Scan(&passkeyOnly).Error; err != nil {
-			c.AbortWithError(http.StatusInternalServerError, err)
-			return
-		}
-		if passkeyOnly {
-			c.JSON(401, gin.H{"error": "Password login is disabled", "reason": "passkey_only"})
-			return
-		}
-
-		if user.IsTotpEnabled {
-			challenge, err := issueMFAChallenge(q, user.ID, req.IsRemember)
-			if err != nil {
-				c.AbortWithError(http.StatusInternalServerError, err)
-				return
-			}
-			c.JSON(200, AuthenticationResponse{
-				MFAChallenge: challenge,
-				RequireMFA:   true,
-				MFATypes:     []string{"totp"},
-			})
-			return
-		}
-
 		var session *model.Session
-		// トランザクション処理の開始
-		err = q.Transaction(func(tx *query.Query) error {
+		var challenge string
+		err = db.Transaction(func(tx *gorm.DB) error {
+			// Serialize issuance with password changes and passkey-only updates.
+			current, err := lockPasswordUser(tx, user.ID)
+			if err != nil {
+				return err
+			}
+			if current.PasswordHash != user.PasswordHash {
+				return gorm.ErrRecordNotFound
+			}
+			q := query.Use(tx)
+			if current.IsTotpEnabled {
+				challenge, err = issueMFAChallenge(q, current.ID, req.IsRemember)
+				return err
+			}
 			now := time.Now().UTC()
 			session = &model.Session{
 				ID:          ulid.Make().String(),
@@ -118,17 +105,25 @@ func AuthenticationPost(c *gin.Context) {
 				UpdatedAt:   now,
 			}
 			// セッションの作成（GORMモデルを使用）
-			if err := tx.Session.Create(session); err != nil {
-				return err
-			}
-			return nil
+			return q.Session.Create(session)
 		})
-
+		if errors.Is(err, errPasswordDisabled) {
+			c.JSON(401, gin.H{"error": "Password login is disabled", "reason": "passkey_only"})
+			return
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(401, gin.H{"error": "Invalid credentials", "reason": "invalid_credentials"})
+			return
+		}
 		if err != nil {
 			c.AbortWithError(http.StatusInternalServerError, err)
 			return
 		}
 
+		if challenge != "" {
+			c.JSON(200, AuthenticationResponse{MFAChallenge: challenge, RequireMFA: true, MFATypes: []string{"totp"}})
+			return
+		}
 		if session == nil || session.ID == "" {
 			c.AbortWithError(http.StatusInternalServerError, errors.New("Failed to create session"))
 			return
@@ -206,6 +201,25 @@ func AuthenticationPost(c *gin.Context) {
 	default:
 		c.JSON(400, gin.H{"error": "Invalid authentication type"})
 	}
+}
+
+var errPasswordDisabled = errors.New("password login disabled")
+
+func lockPasswordUser(tx *gorm.DB, uid string) (*model.User, error) {
+	var user model.User
+	lock := clause.Locking{Strength: "UPDATE"}
+	if err := tx.Clauses(lock).Where("id=? AND status='active' AND deleted_at IS NULL", uid).Take(&user).Error; err != nil {
+		return nil, err
+	}
+	var settings struct{ PasskeyOnly bool }
+	err := tx.Table("webauthn_user_settings").Clauses(lock).Select("passkey_only").Where("user_id=?", uid).Take(&settings).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	if settings.PasskeyOnly {
+		return nil, errPasswordDisabled
+	}
+	return &user, nil
 }
 
 func passwordAuthentication(q *query.Query, username, password string) (resuser *model.User, reserr error, reason *string) {

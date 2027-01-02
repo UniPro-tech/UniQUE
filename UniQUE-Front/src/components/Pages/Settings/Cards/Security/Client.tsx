@@ -33,7 +33,8 @@ export default function SecuritySettingsCardClient({
   const handleClickOpen = () => setOpen(true);
   const handleClose = () => setOpen(false);
 
-  const totpStatus = user.isTotpEnabled ? "有効" : "無効";
+  const [totpEnabled, setTotpEnabled] = React.useState(user.isTotpEnabled === true);
+  const totpStatus = totpEnabled ? "有効" : "無効";
   const sessionCount = sessions.length;
 
   return (
@@ -62,7 +63,7 @@ export default function SecuritySettingsCardClient({
           >
             <Chip
               label={`TOTP: ${totpStatus}`}
-              color={user.isTotpEnabled ? "success" : "default"}
+              color={totpEnabled ? "success" : "default"}
               size="small"
             />
             <Chip
@@ -82,8 +83,8 @@ export default function SecuritySettingsCardClient({
           defaultExpanded
         >
           <PasswordSection user={user} handleClickOpen={handleClickOpen} />
-          <TOTPSection user={user} />
-          <WebAuthnSection user={user} />
+          <TOTPSection user={user} enabled={totpEnabled} onEnabledChange={setTotpEnabled} />
+          <WebAuthnSection user={user} totpEnabled={totpEnabled} />
         </SecurityGroup>
         <SecurityGroup
           title="復旧方法"

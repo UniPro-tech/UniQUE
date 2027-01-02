@@ -21,13 +21,27 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import { QRCodeCanvas } from "qrcode.react";
-import { useActionState, useEffect, useState } from "react";
+import { startTransition, useActionState, useEffect, useState } from "react";
 import type { UserData } from "@/classes/types/User";
 import { disableTOTP, generateTOTP, verifyTOTP } from "./action";
 import { stepUp } from "@/libs/security";
 
-export default function TOTPSection({ user }: { user: UserData }) {
-  const isEnabled = user.isTotpEnabled === true;
+function withStepUp(purpose: string, action: (data: FormData) => void) {
+  return async (data: FormData) => {
+    try {
+      await stepUp(purpose);
+      startTransition(() => action(data));
+    } catch {
+      enqueueSnackbar("本人確認が完了しませんでした。", { variant: "error" });
+    }
+  };
+}
+
+export default function TOTPSection({ user, enabled, onEnabledChange }: {
+  user: UserData;
+  enabled: boolean;
+  onEnabledChange: (enabled: boolean) => void;
+}) {
 
   const [genResult, genAction] = useActionState(
     generateTOTP,
@@ -50,7 +64,6 @@ export default function TOTPSection({ user }: { user: UserData }) {
   const [openDialog, setOpenDialog] = useState(false);
   const [openDisableDialog, setOpenDisableDialog] = useState(false);
   const [disablePassword, setDisablePassword] = useState("");
-  const [localEnabled, setLocalEnabled] = useState(isEnabled);
   const [isFinished, setIsFinished] = useState(false);
 
   useEffect(() => {
@@ -78,7 +91,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
     } else if (verifyResult?.valid) {
       enqueueSnackbar("二段階認証を有効化しました。", { variant: "success" });
       Promise.resolve().then(() => {
-        setLocalEnabled(true);
+        onEnabledChange(true);
         setIsFinished(false);
         setCode("");
       });
@@ -87,7 +100,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
         variant: "error",
       });
     }
-  }, [verifyResult]);
+  }, [verifyResult, onEnabledChange]);
 
   useEffect(() => {
     if (disableResult?.error) {
@@ -99,11 +112,10 @@ export default function TOTPSection({ user }: { user: UserData }) {
       Promise.resolve().then(() => {
         setOpenDisableDialog(false);
         setDisablePassword("");
-        setLocalEnabled(false);
-		window.dispatchEvent(new Event("totp-updated"));
+        onEnabledChange(false);
       });
     }
-  }, [disableResult]);
+  }, [disableResult, onEnabledChange]);
 
   const uri = genResult?.uri || null;
 
@@ -127,7 +139,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
           <Typography variant="body1" sx={{ fontWeight: "medium" }}>
             現在の状態
           </Typography>
-          {localEnabled ? (
+          {enabled ? (
             <Chip
               icon={<GppGoodIcon />}
               label="有効"
@@ -147,7 +159,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
           )}
         </Stack>
 
-        {!localEnabled && !genResult?.secret && (
+        {!enabled && !isFinished && (
           <Button
             variant="contained"
             color="primary"
@@ -158,7 +170,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
           </Button>
         )}
 
-        {localEnabled && (
+        {enabled && (
           <Button
             variant="outlined"
             color="error"
@@ -170,7 +182,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
       </Stack>
 
       {/* セットアップ領域（QRコード表示部） */}
-      {genResult?.secret && isFinished && !localEnabled && (
+      {genResult?.secret && isFinished && !enabled && (
         <Card
           variant="outlined"
           sx={{ p: 3, bgcolor: "info.50", borderColor: "info.200" }}
@@ -230,7 +242,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
                 </Typography>
               </Box>
 
-              <Box component="form" action={async data=>{try{await stepUp("totp-verify");verifyAction(data)}catch{enqueueSnackbar("本人確認が完了しませんでした。",{variant:"error"})}}} sx={{ mt: 1 }}>
+              <Box component="form" action={withStepUp("totp-verify", verifyAction)} sx={{ mt: 1 }}>
                 <Stack
                   direction={{ xs: "column", sm: "row" }}
                   spacing={2}
@@ -274,7 +286,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
           <DialogContentText sx={{ mb: 2 }} variant="body2">
             セキュリティ上の理由から、続行するには現在のパスワードを入力してください。
           </DialogContentText>
-          <Box component="form" action={async data=>{try{await stepUp("totp-begin");genAction(data)}catch{enqueueSnackbar("本人確認が完了しませんでした。",{variant:"error"})}}} id="totp-gen-form">
+          <Box component="form" action={withStepUp("totp-begin", genAction)} id="totp-gen-form">
             <input type="hidden" name="user_id" value={user.id} />
             <TextField
               autoFocus
@@ -326,7 +338,7 @@ export default function TOTPSection({ user }: { user: UserData }) {
           <DialogContentText sx={{ mb: 2 }} variant="body2">
             アカウントのセキュリティレベルが低下します。続行するには現在のパスワードを入力してください。
           </DialogContentText>
-          <Box component="form" action={async data=>{try{await stepUp("totp-disable");disableAction(data)}catch{enqueueSnackbar("本人確認が完了しませんでした。",{variant:"error"})}}} id="totp-disable-form">
+          <Box component="form" action={withStepUp("totp-disable", disableAction)} id="totp-disable-form">
             <TextField
               autoFocus
               margin="dense"

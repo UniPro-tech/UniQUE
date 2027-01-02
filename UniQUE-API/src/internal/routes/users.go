@@ -2415,6 +2415,7 @@ func changePassword(c *gin.Context) {
 		// including in-progress authorization and step-up operations.  Sessions are
 		// soft-deleted below, so rely on explicit deletes rather than FK cascades.
 		for _, statement := range []string{
+			"DELETE FROM mfa_challenges WHERE user_id=?",
 			"DELETE ar FROM authorization_requests ar JOIN sessions s ON ar.session_id=s.id WHERE s.user_id=?",
 			"DELETE sa FROM security_approvals sa JOIN sessions s ON sa.session_id=s.id WHERE s.user_id=?",
 			"DELETE br FROM backup_recovery_sessions br JOIN sessions s ON br.session_id=s.id WHERE s.user_id=?",

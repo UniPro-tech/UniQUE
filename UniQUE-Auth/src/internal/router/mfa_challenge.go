@@ -50,6 +50,21 @@ func completeMFA(db *gorm.DB, req AuthenticationRequest, cfg config.Config) (ses
 	}
 	err = db.Transaction(func(tx *gorm.DB) error {
 		q := query.Use(tx)
+		// Read only the owner first so all writers lock user before challenge.
+		owner, err := q.MfaChallenge.Where(q.MfaChallenge.TokenHash.Eq(challengeHash(req.MFAChallenge))).First()
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		candidate, err := lockPasswordUser(tx, owner.UserID)
+		if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, errPasswordDisabled) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		challenge, err := q.MfaChallenge.Clauses(clause.Locking{Strength: "UPDATE"}).Where(q.MfaChallenge.TokenHash.Eq(challengeHash(req.MFAChallenge))).First()
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
@@ -58,17 +73,10 @@ func completeMFA(db *gorm.DB, req AuthenticationRequest, cfg config.Config) (ses
 			return err
 		}
 		now := time.Now().UTC()
-		if challenge.ConsumedAt != nil || !now.Before(challenge.ExpiresAt) || challenge.Attempts >= mfaMaxAttempts {
+		if challenge.UserID != candidate.ID || challenge.ConsumedAt != nil || !now.Before(challenge.ExpiresAt) || challenge.Attempts >= mfaMaxAttempts {
 			return nil
 		}
 		if _, err := q.MfaChallenge.Where(q.MfaChallenge.TokenHash.Eq(challenge.TokenHash)).Update(q.MfaChallenge.Attempts, challenge.Attempts+1); err != nil {
-			return err
-		}
-		candidate, err := q.User.Where(q.User.ID.Eq(challenge.UserID), q.User.Status.Eq("active")).First()
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		if err != nil {
 			return err
 		}
 		// The challenge, never the submitted username, selects the account.

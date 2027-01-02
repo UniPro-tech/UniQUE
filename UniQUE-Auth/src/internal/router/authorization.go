@@ -49,6 +49,7 @@ type AuthorizationResponse struct {
 
 const authorizationCodeLifetime = 5 * time.Minute
 
+var errSessionUnavailable = errors.New("session unavailable")
 var errConsentRequired = errors.New("consent required")
 
 // AuthorizationGet godoc
@@ -560,6 +561,9 @@ func InternalConsentedPost(c *gin.Context) {
 			tx.Session.DeletedAt.IsNull(),
 			tx.Session.ExpiresAt.Gt(now),
 		).First(); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errSessionUnavailable
+			}
 			return err
 		}
 		lockedAuthReq, err := tx.AuthorizationRequest.Clauses(clause.Locking{Strength: "UPDATE"}).Where(
@@ -632,6 +636,10 @@ func InternalConsentedPost(c *gin.Context) {
 	})
 
 	if err != nil {
+		if errors.Is(err, errSessionUnavailable) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid session"})
+			return
+		}
 		if errors.Is(err, errConsentRequired) {
 			c.JSON(http.StatusConflict, gin.H{"error": "consent_required"})
 			return

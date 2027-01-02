@@ -13,7 +13,8 @@ export const submitMfa = async (formData: FormData) => {
 };
 
 const signIn = async (formData: FormData, type: Credentials["type"]) => {
-  const username = (formData.get("username") as string).trim();
+  const rawUsername = formData.get("username");
+  const username = typeof rawUsername === "string" ? rawUsername.trim() : "";
   const password = formData.get("password") as string | undefined;
   const is_remember = formData.get("remember") === "on";
   const code = formData.get("code") as string | undefined;
@@ -49,6 +50,7 @@ const signIn = async (formData: FormData, type: Credentials["type"]) => {
       cookieStore.delete("pending_mfa_user");
       cookieStore.delete("pending_mfa_remember");
     }
+    if (!credentials.username) throw AuthenticationErrors.InvalidCredentials;
     const response = await AuthenticationRequest(credentials);
 
     if (response.requireMfa) {

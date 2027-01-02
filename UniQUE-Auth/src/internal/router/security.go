@@ -57,16 +57,65 @@ func requireApproval(c *gin.Context, userID, purpose string) bool {
 	return true
 }
 
+func recoveryPurpose(purpose string) bool {
+	return purpose == "register" || purpose == "password-enable"
+}
+
+// Check at registration start, then consume in the same transaction as the
+// credential or settings write. A failed write rolls both deletes back.
+func checkEnrollmentApproval(tx *gorm.DB, uid, sid, purpose, token string, consume bool) error {
+	if len(token) != 43 {
+		return passkeys.ErrRejected
+	}
+	hash := sha256.Sum256([]byte(token))
+	key := hex.EncodeToString(hash[:])
+	var row struct{ Purpose string }
+	q := tx.Table("security_approvals").Select("purpose").Where("token_hash=UNHEX(?) AND session_id=? AND user_id=? AND expires_at>UTC_TIMESTAMP(6)", key, sid, uid)
+	if consume {
+		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	if err := q.Take(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return passkeys.ErrRejected
+		}
+		return err
+	}
+	if row.Purpose != purpose {
+		if !recoveryPurpose(purpose) || row.Purpose != "recovery:"+purpose {
+			return passkeys.ErrRejected
+		}
+		if consume {
+			r := tx.Exec("DELETE FROM backup_recovery_sessions WHERE session_id=? AND user_id=? AND expires_at>UTC_TIMESTAMP(6)", sid, uid)
+			if r.Error != nil {
+				return r.Error
+			}
+			if r.RowsAffected != 1 {
+				return passkeys.ErrRejected
+			}
+		}
+	}
+	if consume {
+		r := tx.Exec("DELETE FROM security_approvals WHERE token_hash=UNHEX(?) AND expires_at>UTC_TIMESTAMP(6)", key)
+		if r.Error != nil {
+			return r.Error
+		}
+		if r.RowsAffected != 1 {
+			return passkeys.ErrRejected
+		}
+	}
+	return nil
+}
+
 // The method is selected from server-side enrollment. Legacy unverified keys
 // do not count. A disabled password can never authorize a grant.
-func stepMethod(db *gorm.DB, uid, sid string) (string, *model.User, error) {
+func stepMethod(db *gorm.DB, uid, sid, purpose string) (string, *model.User, error) {
 	var u model.User
 	if err := db.Where("id=? AND status='active'", uid).First(&u).Error; err != nil {
 		return "", nil, err
 	}
 	// A session created by a consumed backup code can restore a lost passkey,
 	// even though the old credential record naturally still exists.
-	if sid != "" {
+	if sid != "" && recoveryPurpose(purpose) {
 		var recovery int64
 		if err := db.Table("backup_recovery_sessions").Where("session_id=? AND user_id=? AND expires_at>UTC_TIMESTAMP(6)", sid, uid).Count(&recovery).Error; err != nil {
 			return "", nil, err
@@ -90,7 +139,12 @@ func stepMethod(db *gorm.DB, uid, sid string) (string, *model.User, error) {
 		return "", nil, err
 	}
 	if disabled > 0 {
-		return "recovery", &u, nil
+		// Legacy passkey-only accounts without a verified credential can still
+		// prove possession of an unused backup code to restore login.
+		if recoveryPurpose(purpose) {
+			return "recovery-code", &u, nil
+		}
+		return "", nil, passkeys.ErrRejected
 	}
 	return "password", &u, nil
 }
@@ -116,7 +170,7 @@ func StepBegin(c *gin.Context) {
 		return
 	}
 	db := c.MustGet("db").(*gorm.DB)
-	method, _, err := stepMethod(db, s.UserID, s.ID)
+	method, _, err := stepMethod(db, s.UserID, s.ID, purpose)
 	if err != nil {
 		c.Status(403)
 		return
@@ -149,7 +203,7 @@ func StepFinish(c *gin.Context) {
 		return
 	}
 	db := c.MustGet("db").(*gorm.DB)
-	method, _, err := stepMethod(db, s.UserID, s.ID)
+	method, _, err := stepMethod(db, s.UserID, s.ID, purpose)
 	if err != nil {
 		c.Status(403)
 		return
@@ -169,7 +223,7 @@ func StepFinish(c *gin.Context) {
 			return e
 		})
 	} else if method == "recovery" {
-		if purpose != "register" && purpose != "password-enable" {
+		if !recoveryPurpose(purpose) {
 			c.Status(403)
 			return
 		}
@@ -181,11 +235,8 @@ func StepFinish(c *gin.Context) {
 			if found != 1 {
 				return passkeys.ErrRejected
 			}
-			if e := tx.Exec("DELETE FROM backup_recovery_sessions WHERE session_id=?", s.ID).Error; e != nil {
-				return e
-			}
 			var e error
-			token, e = grant(tx, s, purpose)
+			token, e = grant(tx, s, "recovery:"+purpose)
 			return e
 		})
 	} else {
@@ -201,7 +252,7 @@ func StepFinish(c *gin.Context) {
 			if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id=?", s.UserID).Take(&locked).Error; e != nil {
 				return e
 			}
-			current, u, e := stepMethod(tx, s.UserID, s.ID)
+			current, u, e := stepMethod(tx, s.UserID, s.ID, purpose)
 			if e != nil {
 				return e
 			}
@@ -240,17 +291,22 @@ func StepFinish(c *gin.Context) {
 						}
 					}
 				}
-			case "recovery": // Only for accounts locked to an unverified legacy passkey.
-				if purpose == "password-enable" || purpose == "register" {
-					r := tx.Exec("UPDATE backup_codes SET used_at=?,updated_at=? WHERE user_id=? AND used_at IS NULL AND code_hash=?", now, now, u.ID, hashBackupCode(normalizeBackupCode(req.Secret)))
-					if r.Error != nil {
-						return r.Error
-					}
-					valid = r.RowsAffected == 1
+			case "recovery-code":
+				r := tx.Exec("UPDATE backup_codes SET used_at=?,updated_at=? WHERE user_id=? AND used_at IS NULL AND code_hash=?", now, now, u.ID, hashBackupCode(normalizeBackupCode(req.Secret)))
+				if r.Error != nil {
+					return r.Error
 				}
+				valid = r.RowsAffected == 1
 			}
 			if valid {
-				token, e = grant(tx, s, purpose)
+				grantPurpose := purpose
+				if method == "recovery-code" {
+					if e = tx.Exec("INSERT INTO backup_recovery_sessions(session_id,user_id,expires_at) VALUES(?,?,UTC_TIMESTAMP(6)+INTERVAL 15 MINUTE) ON DUPLICATE KEY UPDATE expires_at=VALUES(expires_at)", s.ID, u.ID).Error; e != nil {
+						return e
+					}
+					grantPurpose = "recovery:" + purpose
+				}
+				token, e = grant(tx, s, grantPurpose)
 				if e != nil {
 					return e
 				}
@@ -277,7 +333,7 @@ func VerifiedCeremony(c *gin.Context) {
 	db := c.MustGet("db").(*gorm.DB)
 	kind, phase := c.Param("kind"), c.Param("phase")
 	c.Header("Cache-Control", "no-store")
-	var uid, binding string
+	var uid, binding, sid, approval string
 	switch kind {
 	case "login":
 		binding = c.GetHeader("X-Browser-Binding")
@@ -292,8 +348,11 @@ func VerifiedCeremony(c *gin.Context) {
 			return
 		}
 		uid = s.UserID
-		binding = s.ID
-		if phase == "begin" && !requireApproval(c, uid, "register") {
+		sid = s.ID
+		approval, _ = c.Cookie("security_approval")
+		binding = s.ID + ":" + approval
+		if phase == "begin" && checkEnrollmentApproval(c.MustGet("db").(*gorm.DB), uid, s.ID, "register", approval, false) != nil {
+			c.Status(403)
 			return
 		}
 	default:
@@ -322,7 +381,9 @@ func VerifiedCeremony(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
 	id := c.GetHeader("X-Ceremony")
 	if kind == "register" {
-		err := svc.FinishRegistration(uid, binding, id, c.Request)
+		err := svc.FinishRegistration(uid, binding, id, c.Request, func(tx *gorm.DB) error {
+			return checkEnrollmentApproval(tx, uid, sid, "register", approval, true)
+		})
 		if err != nil {
 			if errors.Is(err, gorm.ErrDuplicatedKey) {
 				c.Status(409)

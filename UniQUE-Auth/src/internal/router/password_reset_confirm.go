@@ -71,6 +71,9 @@ func PasswordResetConfirmPost(c *gin.Context) {
 		if err := tx.Model(&user).Update("password_hash", hash).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("user_id = ?", user.ID).Delete(&model.MfaChallenge{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("user_id = ?", user.ID).Delete(&model.Session{}).Error; err != nil {
 			return err
 		}

@@ -30,6 +30,7 @@ export async function stepUp(purpose:string){
   const path=`security/step/${purpose}`;const result=await (await securityRequest(`${path}/begin`)).json();
   if(result.method==="passkey")return assertPasskey(result.start,`${path}/finish`);
 	if(result.method==="recovery") return securityRequest(`${path}/finish`);
+  if(result.method==="recovery-code") return securityRequest(`${path}/finish`,"POST",{secret:await askSecret("未使用のバックアップコード")});
   const label=({password:"現在のパスワード",totp:"認証アプリのコード",recovery:"未使用のバックアップコード"} as Record<string,string>)[result.method];if(!label)throw new Error("本人確認方法が見つかりません。");
   await securityRequest(`${path}/finish`,"POST",{secret:await askSecret(label)});
 }

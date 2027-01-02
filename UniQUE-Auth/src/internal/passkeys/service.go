@@ -152,12 +152,15 @@ func (s *Service) claim(id, kind, binding, uid string) (wa.SessionData, error) {
 	return data, err
 }
 
-func (s *Service) FinishRegistration(uid, binding, id string, r *http.Request) error {
+func (s *Service) FinishRegistration(uid, binding, id string, r *http.Request, authorize func(*gorm.DB) error) error {
 	d, err := s.claim(id, "registration", binding, uid)
 	if err != nil {
 		return err
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := authorize(tx); err != nil {
+			return err
+		}
 		u, err := loadAccount(tx, uid)
 		if err != nil {
 			return err

@@ -121,6 +121,19 @@ func TestAuthenticationMFA(t *testing.T) {
 			t.Fatalf("expected rejection without session; status=%d", status)
 		}
 	}
+	t.Run("passkey_only_blocks_pending_mfa", func(t *testing.T) {
+		token := challenge(false)
+		settings := map[string]any{"user_id": u.ID, "passkey_only": true}
+		if db.Migrator().HasColumn("webauthn_user_settings", "created_at") {
+			settings["created_at"], settings["updated_at"] = time.Now().UTC(), time.Now().UTC()
+		}
+		if err := db.Table("webauthn_user_settings").Create(settings).Error; err != nil {
+			t.Fatal(err)
+		}
+		defer db.Exec("DELETE FROM webauthn_user_settings WHERE user_id=?", u.ID)
+		reject(AuthenticationRequest{Type: "totp", MFAChallenge: token, Code: code()})
+		reject(AuthenticationRequest{Type: "password", Username: u.CustomID, Password: "local-test-password"})
+	})
 	t.Run("T02_T06_missing_forged_challenge", func(t *testing.T) {
 		for _, token := range []string{"", strings.Repeat("x", 43)} {
 			reject(AuthenticationRequest{Type: "totp", Username: u.CustomID, Code: code(), MFAChallenge: token})

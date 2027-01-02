@@ -9,6 +9,7 @@ import (
 
 	"github.com/UniPro-tech/UniQUE-Auth/internal/config"
 	"github.com/UniPro-tech/UniQUE-Auth/internal/model"
+	"github.com/UniPro-tech/UniQUE-Auth/internal/passkeys"
 	"github.com/UniPro-tech/UniQUE-Auth/internal/query"
 	"github.com/UniPro-tech/UniQUE-Auth/internal/util"
 	"github.com/gin-gonic/gin"
@@ -84,29 +85,34 @@ func encodeBase64URL(b []byte) string {
 
 func requireCurrentUser(c *gin.Context, userID string) bool {
 	session, ok := currentSecuritySession(c)
-	if !ok { return false }
-	if session.UserID != userID { c.JSON(http.StatusForbidden, gin.H{"error":"forbidden"}); return false }
+	if !ok {
+		return false
+	}
+	if session.UserID != userID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return false
+	}
 	return true
 }
 
-func currentSecuritySession(c *gin.Context) (*model.Session,bool) {
+func currentSecuritySession(c *gin.Context) (*model.Session, bool) {
 	token, err := c.Cookie("session_jwt")
 	if err != nil || token == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
-		return nil,false
+		return nil, false
 	}
 	sessionID, tokenUserID, err := util.ValidateSessionJWT(token, c)
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
-		return nil,false
+		return nil, false
 	}
 	db := c.MustGet("db").(*gorm.DB)
 	var session model.Session
 	if err := db.Where("id = ? AND user_id = ? AND deleted_at IS NULL AND expires_at > ?", sessionID, tokenUserID, time.Now().UTC()).First(&session).Error; err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "session is no longer valid"})
-		return nil,false
+		return nil, false
 	}
-	return &session,true
+	return &session, true
 }
 
 // extractCredentialID extracts the credential ID from CBOR-encoded WebAuthn data.
@@ -220,18 +226,18 @@ func WebAuthnRegisterBegin(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"challenge": challenge,
 		"user": gin.H{
-			"id":            req.UserID,
-			"name":          displayName,
-			"displayName":   displayName,
-			"email":         userEmail,
+			"id":          req.UserID,
+			"name":        displayName,
+			"displayName": displayName,
+			"email":       userEmail,
 		},
 		"rp": gin.H{
 			"name": wac.RPDisplayName,
 			"id":   wac.RPID,
 		},
-		"timeout": 60000,
+		"timeout":            60000,
 		"excludeCredentials": []interface{}{},
-		"attestation": "none",
+		"attestation":        "none",
 	})
 }
 
@@ -550,11 +556,31 @@ func WebAuthnCredentialDelete(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load credential"})
 		return
 	}
-	if !requireApproval(c, credential.UserID,"delete-key:"+id) {
+	if !requireApproval(c, credential.UserID, "delete-key:"+id) {
 		return
 	}
 
-	err=db.Transaction(func(tx *gorm.DB)error{if e:=lockSecurityUser(tx,credential.UserID);e!=nil{return e};var blocked int;if e:=tx.Raw(`SELECT EXISTS(SELECT 1 FROM webauthn_user_settings WHERE user_id=? AND passkey_only) AND NOT EXISTS(SELECT 1 FROM webauthn_credentials WHERE user_id=? AND id<>? AND deleted_at IS NULL AND credential_data IS NOT NULL)`,credential.UserID,credential.UserID,id).Scan(&blocked).Error;e!=nil{return e};if blocked!=0{return errLoginPolicy};return tx.Table("webauthn_credentials").Where("id=? AND user_id=?",id,credential.UserID).Update("deleted_at",time.Now().UTC()).Error});if errors.Is(err,errLoginPolicy){c.Status(409);return};if err!=nil{c.Status(500);return}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if e := lockSecurityUser(tx, credential.UserID); e != nil {
+			return e
+		}
+		var blocked int
+		if e := tx.Raw(`SELECT EXISTS(SELECT 1 FROM webauthn_user_settings WHERE user_id=? AND passkey_only) AND NOT EXISTS(SELECT 1 FROM webauthn_credentials WHERE user_id=? AND id<>? AND deleted_at IS NULL AND credential_data IS NOT NULL)`, credential.UserID, credential.UserID, id).Scan(&blocked).Error; e != nil {
+			return e
+		}
+		if blocked != 0 {
+			return errLoginPolicy
+		}
+		return tx.Table("webauthn_credentials").Where("id=? AND user_id=?", id, credential.UserID).Update("deleted_at", time.Now().UTC()).Error
+	})
+	if errors.Is(err, errLoginPolicy) {
+		c.Status(409)
+		return
+	}
+	if err != nil {
+		c.Status(500)
+		return
+	}
 
 	c.Status(http.StatusNoContent)
 }
@@ -592,19 +618,70 @@ func WebAuthnSettingsUpdate(c *gin.Context) {
 	}
 
 	db := c.MustGet("db").(*gorm.DB)
-	purpose:="password-enable";if req.PasskeyOnly{purpose="password-disable"};if !requireApproval(c,userID,purpose){return}
+	purpose := "password-enable"
+	if req.PasskeyOnly {
+		purpose = "password-disable"
+	}
+	s, ok := currentSecuritySession(c)
+	if !ok {
+		return
+	}
+	if s.UserID != userID {
+		c.Status(403)
+		return
+	}
+	token, _ := c.Cookie("security_approval")
 	now := time.Now().UTC()
-	err := db.Transaction(func(tx *gorm.DB)error{if e:=lockSecurityUser(tx,userID);e!=nil{return e};if req.PasskeyOnly{var allowed bool;if e:=tx.Raw(`SELECT NOT is_totp_enabled AND EXISTS(SELECT 1 FROM webauthn_credentials WHERE user_id=users.id AND credential_data IS NOT NULL AND deleted_at IS NULL) AND EXISTS(SELECT 1 FROM backup_codes WHERE user_id=users.id AND used_at IS NULL) FROM users WHERE id=?`,userID).Scan(&allowed).Error;e!=nil{return e};if !allowed{return errLoginPolicy}}
-	return tx.Exec(`
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if e := lockSecurityUser(tx, userID); e != nil {
+			return e
+		}
+		if e := checkEnrollmentApproval(tx, userID, s.ID, purpose, token, true); e != nil {
+			return e
+		}
+		if req.PasskeyOnly {
+			var allowed bool
+			if e := tx.Raw(`SELECT NOT is_totp_enabled AND EXISTS(SELECT 1 FROM webauthn_credentials WHERE user_id=users.id AND credential_data IS NOT NULL AND deleted_at IS NULL) AND EXISTS(SELECT 1 FROM backup_codes WHERE user_id=users.id AND used_at IS NULL) FROM users WHERE id=?`, userID).Scan(&allowed).Error; e != nil {
+				return e
+			}
+			if !allowed {
+				return errLoginPolicy
+			}
+			if e := tx.Exec("DELETE FROM mfa_challenges WHERE user_id=?", userID).Error; e != nil {
+				return e
+			}
+		}
+		return tx.Exec(`
 		INSERT INTO webauthn_user_settings (user_id, passkey_only, created_at, updated_at)
 		VALUES (?, ?, ?, ?)
 		ON DUPLICATE KEY UPDATE passkey_only = VALUES(passkey_only), updated_at = VALUES(updated_at)`,
-		userID, req.PasskeyOnly, now, now).Error});if errors.Is(err,errLoginPolicy){c.Status(409);return};if err != nil {
+			userID, req.PasskeyOnly, now, now).Error
+	})
+	if errors.Is(err, passkeys.ErrRejected) {
+		c.Status(403)
+		return
+	}
+	if errors.Is(err, errLoginPolicy) {
+		c.Status(409)
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update WebAuthn settings"})
 		return
 	}
 	c.JSON(http.StatusOK, webauthnSettingsResponse{PasskeyOnly: req.PasskeyOnly})
 }
 
-var errLoginPolicy=errors.New("login method requirements not met")
-func lockSecurityUser(tx *gorm.DB,uid string)error{var id string;r:=tx.Raw("SELECT id FROM users WHERE id=? AND deleted_at IS NULL FOR UPDATE",uid).Scan(&id);if r.Error!=nil{return r.Error};if r.RowsAffected!=1{return gorm.ErrRecordNotFound};return nil}
+var errLoginPolicy = errors.New("login method requirements not met")
+
+func lockSecurityUser(tx *gorm.DB, uid string) error {
+	var id string
+	r := tx.Raw("SELECT id FROM users WHERE id=? AND deleted_at IS NULL FOR UPDATE", uid).Scan(&id)
+	if r.Error != nil {
+		return r.Error
+	}
+	if r.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}

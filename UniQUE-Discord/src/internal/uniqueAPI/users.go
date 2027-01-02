@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -39,6 +40,11 @@ func GetUserInfo(ctx *internal.BotContext, userID snowflake.ID) (*UserDTO, error
 	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(ctx.Config.UniqueAPIBaseURL, "/")+"/internal/services/discord/member-profile/"+target, nil)
 	if err != nil {
 		return nil, err
+	}
+	host := req.URL.Hostname()
+	loopback := strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+	if req.URL.Scheme != "https" && !(req.URL.Scheme == "http" && loopback) {
+		return nil, errors.New("Discord profile lookup requires HTTPS outside loopback")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	requestID, traceID := newID(16), newID(16)
