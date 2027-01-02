@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -41,7 +42,25 @@ func TestLookupInternalService(t *testing.T) {
 	if os.Getenv("DISCORD_LOOKUP_INTEGRATION") != "1" {
 		t.Skip("requires a local API fixture")
 	}
-	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	// ProxyFromEnvironment caches the first lookup for the life of the process.
+	if os.Getenv("DISCORD_LOOKUP_PROXY_CHILD") != "1" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe, "-test.run=^TestLookupInternalService$")
+		for _, entry := range os.Environ() {
+			key, _, _ := strings.Cut(entry, "=")
+			if !strings.EqualFold(key, "NO_PROXY") && !strings.EqualFold(key, "HTTP_PROXY") {
+				cmd.Env = append(cmd.Env, entry)
+			}
+		}
+		cmd.Env = append(cmd.Env, "HTTP_PROXY=http://127.0.0.1:1", "DISCORD_LOOKUP_PROXY_CHILD=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("internal lookup subprocess: %v\n%s", err, out)
+		}
+		return
+	}
 	ctx := &internal.BotContext{Config: &internal.Config{UniqueAPIBaseURL: "http://api"}}
 	member, err := GetUserInfo(ctx, 42)
 	if err != nil || member == nil || member.CustomID != "test" {
