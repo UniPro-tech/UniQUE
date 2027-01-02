@@ -10,6 +10,9 @@ on:
       - "UniQUE-Front/**"
       - ! "*.md"
       - ! ".vscode/**"
+
+permissions: {}
+
 jobs:
   biome:
     name: runner / Biome
