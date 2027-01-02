@@ -48,19 +48,28 @@ func RegisterUserRoutes(r *gin.Engine) {
 	}
 }
 
+// Cilium checks the ID's shape. Reject non-canonical Crockford characters
+// before looking up a resource, including when the database ignores case.
+func requireResourceID(c *gin.Context) {
+	raw := c.Param("id")
+	if id, err := ulid.ParseStrict(raw); err != nil || id.String() != raw {
+		c.AbortWithStatus(http.StatusForbidden)
+	}
+}
+
 func registUserRouteFromGroup(g *gin.RouterGroup, includeList bool) {
 	// A complete directory enables bulk account enumeration. It is only
 	// available on the internal route, which must remain network-restricted.
 	if includeList {
 		g.GET("", listUsers)
+		g.GET(":id", getUser)
 	} else {
 		// Keep the established, permission-protected management endpoint while
 		// refusing anonymous directory enumeration.
 		g.GET("", middleware.RequirePermission(constants.USER_READ), listUsers)
+		// 単一ユーザーの基本情報は認証不要。詳細は権限に応じて返す。
+		g.GET(":id", requireResourceID, getUser)
 	}
-
-	// ユーザー情報の取得は認証不要（基本情報のみ公開、詳細は自分自身のみ）
-	g.GET(":id", getUser)
 
 	// ユーザーのアプリ一覧は自分自身 OR APP_READ権限
 	g.GET(":id/apps", middleware.RequirePermissionOrSelf(constants.APP_READ), listAppsForUser)

@@ -1,4 +1,7 @@
 {{- if .Values.ciliumNetworkPolicy.enabled }}
+{{- /* The full Crockford alphabet repeated 26 times exceeds Envoy's RE2
+       limit. Check the shape here and the canonical alphabet in Go. */}}
+{{- $id := "[0-7][0-9A-Z]{25}" }}
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -20,9 +23,10 @@ spec:
               - { method: GET, path: "^/\\.well-known/jwks\\.json$" }
               - { path: "^/internal/authentication$" }
               - { method: POST, path: "^/internal/backup-codes/authenticate$" }
+              - { method: GET, path: "^/internal/backup-codes/{{ $id }}$" }
+              - { method: POST, path: "^/internal/backup-codes/{{ $id }}/regenerate$" }
               - { path: "^/internal/security/.*$" }
               - { path: "^/internal/webauthn/(credentials|settings)/.*$" }
-              - { path: "^/internal/backup-codes/.*$" }
               - { path: "^/internal/auth-requests/.*$" }
               - { path: "^/internal/consents$" }
               - { path: "^/internal/consents/.*$" }
@@ -63,8 +67,8 @@ spec:
         - ports: [{ port: "8080", protocol: TCP }]
           rules:
             http:
-              - { method: GET, path: "^/applications/[0-9A-HJKMNP-TV-Z]{26}$" }
-              - { method: GET, path: "^/users/[0-9A-HJKMNP-TV-Z]{26}$" }
+              - { method: GET, path: "^/applications/{{ $id }}$" }
+              - { method: GET, path: "^/users/{{ $id }}$" }
               - { path: "^/internal/users$" }
               - { path: "^/internal/users/.*$" }
     - fromEndpoints:

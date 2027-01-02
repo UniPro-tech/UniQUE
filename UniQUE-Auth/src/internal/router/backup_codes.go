@@ -21,6 +21,14 @@ import (
 
 const backupCodeCount = 10
 
+// The Cilium path matcher only checks the length and shape of this ID.
+func RequireBackupCodeUserID(c *gin.Context) {
+	raw := c.Param("uid")
+	if id, err := ulid.ParseStrict(raw); err != nil || id.String() != raw {
+		c.AbortWithStatus(http.StatusForbidden)
+	}
+}
+
 type backupCodesStatusResponse struct {
 	RemainingCount int64 `json:"remaining_count"`
 }

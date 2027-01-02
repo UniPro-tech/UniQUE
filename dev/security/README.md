@@ -30,6 +30,20 @@ Discord/GAS等への外向き通信は許可しません。ブラウザ自体の
 イメージ取得・ビルド時は依存パッケージのダウンロードが必要です。
 nginxだけはポート公開用のedgeネットワークにも接続しています。
 
+## MicroK8s での Cilium 回帰試験
+
+Compose とは別に、試験用クラスターで Cilium の L7 制御と標準の Envoy
+設定を有効にし、更新した API・Auth と Chart を適用してから実行します。
+接続先がローカルの試験環境であることを確認してください。
+
+```sh
+microk8s kubectl -n unique-test exec -i deploy/front-server -c unique-front -- bun run - < dev/security/cilium-regression.ts
+```
+
+Front の ServiceAccount から副作用のない未認証リクエストを送り、
+バックアップコードのメソッド制限と ULID の検証を確認します。
+アプリが付与する `X-Request-ID` の有無で、Envoy とアプリの拒否を区別します。
+
 ## 公開範囲の確認
 
 ```sh

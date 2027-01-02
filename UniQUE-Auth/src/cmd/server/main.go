@@ -137,8 +137,8 @@ func main() {
 		ig.DELETE("/webauthn/credentials/:id", router.WebAuthnCredentialDelete)
 		ig.GET("/webauthn/settings/:uid", router.WebAuthnSettingsGet)
 		ig.PUT("/webauthn/settings/:uid", router.WebAuthnSettingsUpdate)
-		ig.GET("/backup-codes/:uid", router.BackupCodesStatusGet)
-		ig.POST("/backup-codes/:uid/regenerate", router.BackupCodesRegenerate)
+		ig.GET("/backup-codes/:uid", router.RequireBackupCodeUserID, router.BackupCodesStatusGet)
+		ig.POST("/backup-codes/:uid/regenerate", router.RequireBackupCodeUserID, router.BackupCodesRegenerate)
 		ig.POST("/backup-codes/authenticate", router.BackupCodesAuthenticate)
 	}
 

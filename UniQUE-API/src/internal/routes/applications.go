@@ -24,7 +24,7 @@ func RegisterApplicationRoutes(r *gin.Engine) {
 	{
 		g.GET("", listApplications)
 		g.POST("", createApplication)
-		g.GET(":id", getApplication)
+		g.GET(":id", requireResourceID, getApplication)
 		g.PUT(":id", updateApplication)
 		g.PATCH(":id", patchApplication)
 		g.DELETE(":id", deleteApplication)
